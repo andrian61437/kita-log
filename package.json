@@ -6,7 +6,9 @@
     "start": "expo start",
     "android": "expo run:android",
     "ios": "expo run:ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "test": "node --test tests/kitalog.test.mjs",
+    "lint:functions": "npm --prefix functions run lint"
   },
   "dependencies": {
     "@expo-google-fonts/inter": "^0.2.3",
@@ -19,7 +21,9 @@
     "@react-navigation/native": "^6.1.18",
     "@react-navigation/stack": "^6.4.1",
     "expo": "~54.0.0",
+    "expo-camera": "~17.0.10",
     "expo-file-system": "~19.0.23",
+    "expo-image-picker": "~17.0.11",
     "expo-notifications": "~0.28.0",
     "expo-print": "~13.0.0",
     "expo-sharing": "~14.0.8",

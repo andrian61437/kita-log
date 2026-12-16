@@ -1,28 +1,43 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, StatusBar, ScrollView, Switch, Alert, Platform, ActivityIndicator } from 'react-native';
+import {
+  View, Text, TouchableOpacity, StyleSheet, StatusBar, ScrollView,
+  Switch, Platform, ActivityIndicator,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import { t } from '../styles/designSystem';
 import Toast from '../components/Toast';
-import { setNotificationsEnabled, isNotificationsEnabled, registerForPushNotificationsAsync, scheduleDailySummaryNotification } from '../services/notificationService';
+import {
+  setNotificationsEnabled,
+  isNotificationsEnabled,
+  registerForPushNotificationsAsync,
+  scheduleDailySummaryNotification,
+  cancelScheduledNotifications,
+} from '../services/notificationService';
 
 const CURRENCIES = [
-  { label: 'US Dollar', symbol: '$' },
   { label: 'Philippine Peso', symbol: '₱' },
+  { label: 'US Dollar', symbol: '$' },
 ];
 
 const DATE_FORMATS = [
   { label: 'MM/DD/YYYY', value: 'MM/DD/YYYY' },
   { label: 'DD/MM/YYYY', value: 'DD/MM/YYYY' },
+  { label: 'YYYY-MM-DD', value: 'YYYY-MM-DD' },
 ];
 
-const PreferencesScreen = ({ onClose }) => {
-  const { user, settings, updateSettings } = useAuth();
+const PreferencesScreen = ({ onClose, navigation }) => {
+  const { settings, updateSettings } = useAuth();
   const [selectedCurrency, setSelectedCurrency] = useState(settings?.currency_symbol || '₱');
   const [selectedDateFormat, setSelectedDateFormat] = useState(settings?.date_format || 'MM/DD/YYYY');
   const [notificationsEnabled, setNotificationsEnabledState] = useState(false);
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState({ visible: false, message: '', type: 'success' });
+
+  const handleClose = () => {
+    if (onClose) onClose();
+    else navigation?.goBack?.();
+  };
 
   useEffect(() => {
     if (settings) {
@@ -36,26 +51,42 @@ const PreferencesScreen = ({ onClose }) => {
 
   const handleSave = async () => {
     setLoading(true);
-    await updateSettings({ currency_symbol: selectedCurrency, date_format: selectedDateFormat });
-    setLoading(false);
-    showToast('Preferences saved', 'success');
-    onClose();
+    try {
+      await updateSettings({
+        currency_symbol: selectedCurrency,
+        date_format: selectedDateFormat,
+      });
+      showToast('Preferences saved', 'success');
+      setTimeout(() => handleClose(), 400);
+    } catch {
+      showToast('Failed to save preferences', 'error');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const toggleNotifications = async (value) => {
     setNotificationsEnabledState(value);
     await setNotificationsEnabled(value);
-    if (value) {
-      const token = await registerForPushNotificationsAsync();
-      if (token && Platform.OS !== 'web') {
-        // Store token in user settings
-        await updateSettings({ notification_token: token });
+    try {
+      if (value) {
+        const token = await registerForPushNotificationsAsync();
+        await updateSettings({
+          notifications_enabled: true,
+          ...(token && Platform.OS !== 'web' ? { notification_token: token } : {}),
+        });
+        await scheduleDailySummaryNotification(20, 0);
+        showToast('Notifications enabled', 'success');
+      } else {
+        await cancelScheduledNotifications();
+        await updateSettings({
+          notifications_enabled: false,
+          notification_token: null,
+        });
+        showToast('Notifications disabled', 'info');
       }
-      await scheduleDailySummaryNotification(20, 0); // 8 PM
-      showToast('Notifications enabled', 'success');
-    } else {
-      await scheduleDailySummaryNotification(20, 0).catch(() => {});
-      showToast('Notifications disabled', 'info');
+    } catch (e) {
+      console.warn('Notification toggle error:', e?.message);
     }
   };
 
@@ -63,7 +94,9 @@ const PreferencesScreen = ({ onClose }) => {
     <View style={styles.container}>
       <StatusBar barStyle="dark-content" backgroundColor={t.colors.surface} />
       <View style={styles.header}>
-        <TouchableOpacity onPress={onClose} style={styles.backBtn}><Ionicons name="arrow-back" size={24} color={t.colors.dark} /></TouchableOpacity>
+        <TouchableOpacity onPress={handleClose} style={styles.backBtn}>
+          <Ionicons name="arrow-back" size={24} color={t.colors.dark} />
+        </TouchableOpacity>
         <Text style={styles.title}>Preferences</Text>
         <View style={{ width: 44 }} />
       </View>
@@ -71,27 +104,51 @@ const PreferencesScreen = ({ onClose }) => {
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.sectionLabel}>Currency</Text>
         <View style={styles.optionRow}>
-          {CURRENCIES.map(c => (
+          {CURRENCIES.map((c) => (
             <TouchableOpacity
               key={c.symbol}
               style={[styles.optionChip, selectedCurrency === c.symbol && styles.optionChipActive]}
               onPress={() => setSelectedCurrency(c.symbol)}
             >
-              <Text style={[styles.optionSymbol, selectedCurrency === c.symbol && styles.optionSymbolActive]}>{c.symbol}</Text>
-              <Text style={[styles.optionLabel, selectedCurrency === c.symbol && styles.optionLabelActive]}>{c.label}</Text>
+              <Text
+                style={[
+                  styles.optionSymbol,
+                  selectedCurrency === c.symbol && styles.optionSymbolActive,
+                ]}
+              >
+                {c.symbol}
+              </Text>
+              <Text
+                style={[
+                  styles.optionLabel,
+                  selectedCurrency === c.symbol && styles.optionLabelActive,
+                ]}
+              >
+                {c.label}
+              </Text>
             </TouchableOpacity>
           ))}
         </View>
 
         <Text style={styles.sectionLabel}>Date Format</Text>
         <View style={styles.optionRow}>
-          {DATE_FORMATS.map(f => (
+          {DATE_FORMATS.map((f) => (
             <TouchableOpacity
               key={f.value}
-              style={[styles.optionChip, selectedDateFormat === f.value && styles.optionChipActive]}
+              style={[
+                styles.optionChip,
+                selectedDateFormat === f.value && styles.optionChipActive,
+              ]}
               onPress={() => setSelectedDateFormat(f.value)}
             >
-              <Text style={[styles.optionLabel, selectedDateFormat === f.value && styles.optionLabelActive]}>{f.label}</Text>
+              <Text
+                style={[
+                  styles.optionLabel,
+                  selectedDateFormat === f.value && styles.optionLabelActive,
+                ]}
+              >
+                {f.label}
+              </Text>
             </TouchableOpacity>
           ))}
         </View>
@@ -108,10 +165,19 @@ const PreferencesScreen = ({ onClose }) => {
         </View>
 
         <TouchableOpacity style={styles.saveBtn} onPress={handleSave} disabled={loading}>
-          {loading ? <ActivityIndicator color={t.colors.white} /> : <Text style={styles.saveText}>Save Preferences</Text>}
+          {loading ? (
+            <ActivityIndicator color={t.colors.white} />
+          ) : (
+            <Text style={styles.saveText}>Save Preferences</Text>
+          )}
         </TouchableOpacity>
       </ScrollView>
-      <Toast message={toast.message} visible={toast.visible} type={toast.type} onHide={() => setToast({ ...toast, visible: false })} />
+      <Toast
+        message={toast.message}
+        visible={toast.visible}
+        type={toast.type}
+        onHide={() => setToast({ ...toast, visible: false })}
+      />
     </View>
   );
 };

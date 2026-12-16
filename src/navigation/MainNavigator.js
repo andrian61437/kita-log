@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
-import { View, StyleSheet } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, StyleSheet, BackHandler } from 'react-native';
+import { createStackNavigator } from '@react-navigation/stack';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import HeaderBar from '../components/HeaderBar';
-import BottomNav from '../components/BottomNav';
+import BottomNav, { BOTTOM_NAV_BAR_HEIGHT } from '../components/BottomNav';
 import DashboardScreen from '../screens/DashboardScreen';
 import TransactionsScreen from '../screens/TransactionsScreen';
 import InventoryScreen from '../screens/InventoryScreen';
@@ -14,61 +16,78 @@ import PreferencesScreen from '../screens/PreferencesScreen';
 import ReportsScreen from '../screens/ReportsScreen';
 import BackupScreen from '../screens/BackupScreen';
 import RecurringTransactionsScreen from '../screens/RecurringTransactionsScreen';
+import UtangScreen from '../screens/UtangScreen';
+import ChatbotScreen from '../screens/ChatbotScreen';
+import SearchScreen from '../screens/SearchScreen';
 import BusinessSwitcherModal from '../components/BusinessSwitcherModal';
 import AddBusinessScreen from '../screens/AddBusinessScreen';
 import { useAuth } from '../context/AuthContext';
 import { t } from '../styles/designSystem';
 
-const MainNavigator = () => {
-  const { showAddBusinessModal } = useAuth();
+const Stack = createStackNavigator();
+
+const HomeTabsShell = ({ navigation }) => {
+  const insets = useSafeAreaInsets();
+  const { showAddBusinessModal, closeAddBusinessModal } = useAuth();
   const [activeTab, setActiveTab] = useState('Dashboard');
-  const [currentScreen, setCurrentScreen] = useState(null);
   const [businessSwitcherVisible, setBusinessSwitcherVisible] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
 
-  const handleTabPress = (tab) => { setCurrentScreen(null); setActiveTab(tab); };
-  const goBackToProfile = () => setCurrentScreen('Profile');
-  const handleTransactionAdded = () => setRefreshKey(prev => prev + 1);
+  const bottomInset = Math.max(Number(insets?.bottom) || 0, t.spacing.sm);
+  const reservedBottomSpace = BOTTOM_NAV_BAR_HEIGHT + bottomInset;
 
-  if (currentScreen === 'Notifications') return <NotificationsScreen onClose={() => setCurrentScreen(null)} />;
-  if (currentScreen === 'Profile') return (
-    <ProfileScreen
-      onClose={() => setCurrentScreen(null)}
-      onPersonalPress={() => setCurrentScreen('PersonalInfo')}
-      onSecurityPress={() => setCurrentScreen('Security')}
-      onPreferencesPress={() => setCurrentScreen('Preferences')}
-      onReportsPress={() => setCurrentScreen('Reports')}
-      onBackupPress={() => setCurrentScreen('Backup')}
-      onRecurringPress={() => setCurrentScreen('Recurring')}
-    />
-  );
-  if (currentScreen === 'PersonalInfo') return <PersonalInfoScreen onClose={goBackToProfile} />;
-  if (currentScreen === 'Security') return <SecurityScreen onClose={goBackToProfile} />;
-  if (currentScreen === 'Preferences') return <PreferencesScreen onClose={goBackToProfile} />;
-  if (currentScreen === 'Reports') return <ReportsScreen onClose={goBackToProfile} />;
-  if (currentScreen === 'Backup') return <BackupScreen onClose={goBackToProfile} />;
-  if (currentScreen === 'Recurring') return <RecurringTransactionsScreen onClose={goBackToProfile} />;
+  const handleTabPress = (tab) => setActiveTab(tab);
+  const handleTransactionAdded = () => setRefreshKey((prev) => prev + 1);
 
-  if (showAddBusinessModal) {
-    return <AddBusinessScreen />;
-  }
+  useEffect(() => {
+    if (showAddBusinessModal) {
+      closeAddBusinessModal();
+      navigation.navigate('AddBusiness');
+    }
+  }, [showAddBusinessModal, closeAddBusinessModal, navigation]);
 
-  const renderScreen = () => {
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (activeTab !== 'Dashboard') {
+        setActiveTab('Dashboard');
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [activeTab]);
+
+  const renderTabScreen = () => {
     switch (activeTab) {
-      case 'Transactions': return <TransactionsScreen refreshKey={refreshKey} />;
-      case 'Stock': return <InventoryScreen />;
-      case 'Insights': return <InsightsScreen />;
-      default: return <DashboardScreen navigation={{ navigate: handleTabPress }} />;
+      case 'Transactions':
+        return <TransactionsScreen refreshKey={refreshKey} />;
+      case 'Stock':
+        return <InventoryScreen />;
+      case 'Insights':
+        return <InsightsScreen refreshKey={refreshKey} />;
+      default:
+        return (
+          <DashboardScreen
+            refreshKey={refreshKey}
+            navigation={{ navigate: handleTabPress }}
+            onOpenUtang={() => navigation.navigate('Utang')}
+          />
+        );
     }
   };
 
   return (
     <View style={styles.container}>
       <HeaderBar
-        onProfilePress={() => setCurrentScreen('Profile')}
+        onProfilePress={() => navigation.navigate('Profile')}
         onBusinessPress={() => setBusinessSwitcherVisible(true)}
+        onSearchPress={() => navigation.navigate('Search')}
+        onChatPress={() => navigation.navigate('Chatbot')}
+        onNotificationsPress={() => navigation.navigate('Notifications')}
       />
-      <View style={styles.content}>{renderScreen()}</View>
+      <View style={[styles.content, { paddingBottom: reservedBottomSpace }]}>
+        {renderTabScreen()}
+      </View>
       <BottomNav
         activeTab={activeTab}
         onTabPress={handleTabPress}
@@ -82,9 +101,61 @@ const MainNavigator = () => {
   );
 };
 
+const withCloseNav = (Component) => {
+  const Wrapped = (props) => (
+    <Component {...props} onClose={() => props.navigation.goBack()} />
+  );
+  return Wrapped;
+};
+
+const ProfileRoute = withCloseNav(ProfileScreen);
+const PersonalInfoRoute = withCloseNav(PersonalInfoScreen);
+const SecurityRoute = withCloseNav(SecurityScreen);
+const PreferencesRoute = withCloseNav(PreferencesScreen);
+const ReportsRoute = withCloseNav(ReportsScreen);
+const BackupRoute = withCloseNav(BackupScreen);
+const RecurringRoute = withCloseNav(RecurringTransactionsScreen);
+const UtangRoute = withCloseNav(UtangScreen);
+const NotificationsRoute = withCloseNav(NotificationsScreen);
+const ChatbotRoute = withCloseNav(ChatbotScreen);
+const SearchRoute = withCloseNav(SearchScreen);
+const AddBusinessRoute = withCloseNav(AddBusinessScreen);
+
+const MainNavigator = () => (
+  <Stack.Navigator
+    screenOptions={{
+      headerShown: false,
+      cardStyle: { flex: 1, minHeight: 0 },
+    }}
+  >
+    <Stack.Screen name="HomeTabs" component={HomeTabsShell} />
+    <Stack.Screen name="Profile" component={ProfileRoute} />
+    <Stack.Screen name="PersonalInfo" component={PersonalInfoRoute} />
+    <Stack.Screen name="Security" component={SecurityRoute} />
+    <Stack.Screen name="Preferences" component={PreferencesRoute} />
+    <Stack.Screen name="Reports" component={ReportsRoute} />
+    <Stack.Screen name="Backup" component={BackupRoute} />
+    <Stack.Screen name="Recurring" component={RecurringRoute} />
+    <Stack.Screen name="Utang" component={UtangRoute} />
+    <Stack.Screen name="Notifications" component={NotificationsRoute} />
+    <Stack.Screen name="Chatbot" component={ChatbotRoute} />
+    <Stack.Screen name="Search" component={SearchRoute} />
+    <Stack.Screen name="AddBusiness" component={AddBusinessRoute} />
+  </Stack.Navigator>
+);
+
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: t.colors.background },
-  content: { flex: 1 },
+  container: {
+    flex: 1,
+    minHeight: 0,
+    position: 'relative',
+    backgroundColor: t.colors.background,
+  },
+  content: {
+    flex: 1,
+    minHeight: 0,
+    overflow: 'hidden',
+  },
 });
 
 export default MainNavigator;

@@ -1,86 +1,161 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, Modal, StyleSheet, ScrollView, Platform } from 'react-native';
+import { View, Text, TouchableOpacity, Modal, StyleSheet, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import * as Print from 'expo-print';
-import * as Sharing from 'expo-sharing';
+import { useAuth } from '../context/AuthContext';
 import { t } from '../styles/designSystem';
 import { useFormat } from '../utils/format';
+import { getSaleCollectionBreakdown } from '../utils/analyticsUtils';
+import { escapeHtml, exportOrPrintHtml } from '../utils/exportUtils';
 
 const ReceiptModal = ({ visible, onClose, receiptData, businessInfo }) => {
-  const { formatCurrency } = useFormat();
+  const { activeBusiness } = useAuth();
+  const { formatCurrency, formatDate } = useFormat();
 
   if (!receiptData) return null;
 
+  const biz = businessInfo || activeBusiness;
+  const items = Array.isArray(receiptData.items) ? receiptData.items : [];
+  const saleBreakdown =
+    receiptData.type === 'sale' ? getSaleCollectionBreakdown(receiptData) : null;
+
   const handlePrint = async () => {
+    const storeName = escapeHtml(biz?.business_name || 'KITA-LOG');
+    const addressHtml = biz?.address ? `<div>${escapeHtml(biz.address)}</div>` : '';
+    const phoneHtml = biz?.phone ? `<div>Tel: ${escapeHtml(biz.phone)}</div>` : '';
+    const dateTimeHtml = `${escapeHtml(formatDate(receiptData.date))} ${escapeHtml(receiptData.time || '')}`;
+    const methodHtml = `<div>Payment: ${escapeHtml(receiptData.payment_method || 'Cash')}</div>`;
+    const customerHtml = receiptData.customer_name
+      ? `<div>Customer: ${escapeHtml(receiptData.customer_name)}</div>`
+      : '';
+    const descHtml = receiptData.description
+      ? `<div class="desc">${escapeHtml(receiptData.description)}</div>`
+      : '';
+
+    const itemsRowsHtml = items
+      .map(
+        (item) => `
+          <div class="item-row">
+            <span>${escapeHtml(item.name)} x${escapeHtml(item.quantity)}</span>
+            <span>${escapeHtml(formatCurrency((Number(item.price) || 0) * (Number(item.quantity) || 0)))}</span>
+          </div>`
+      )
+      .join('');
+
+    const utangFooterHtml =
+      saleBreakdown && saleBreakdown.balanceDue > 0
+        ? `
+          <div class="item-row"><span>Paid:</span><span>${escapeHtml(formatCurrency(saleBreakdown.collected))}</span></div>
+          <div class="item-row" style="color:#BC4800;font-weight:bold;">
+            <span>Balance Due (Utang):</span><span>${escapeHtml(formatCurrency(saleBreakdown.balanceDue))}</span>
+          </div>
+          ${receiptData.due_date ? `<div style="text-align:right;font-size:12px;">Due: ${escapeHtml(formatDate(receiptData.due_date))}</div>` : ''}
+        `
+        : '';
+
     const html = `
       <html>
         <head>
+          <meta charset="utf-8" />
           <style>
-            body { font-family: 'Courier New', monospace; padding: 20px; }
-            .header { text-align: center; margin-bottom: 20px; }
+            body { font-family: 'Courier New', monospace; padding: 20px; color: #0F172A; }
+            .header { text-align: center; margin-bottom: 16px; }
             .store-name { font-size: 20px; font-weight: bold; }
-            .items { margin: 20px 0; border-top: 1px dashed #333; }
-            .item-row { display: flex; justify-content: space-between; padding: 4px 0; }
-            .total { border-top: 1px solid #000; margin-top: 10px; padding-top: 5px; font-size: 16px; }
+            .desc { margin: 10px 0; font-size: 13px; }
+            .items { margin: 16px 0; border-top: 1px dashed #333; padding-top: 8px; }
+            .item-row { display: flex; justify-content: space-between; padding: 4px 0; font-size: 13px; }
+            .total { border-top: 1px solid #000; margin-top: 10px; padding-top: 8px; font-size: 16px; text-align: right; }
           </style>
         </head>
         <body>
           <div class="header">
-            <div class="store-name">${businessInfo?.business_name || 'KITA-LOG'}</div>
-            ${businessInfo?.address ? `<div>${businessInfo.address}</div>` : ''}
-            ${businessInfo?.phone ? `<div>Tel: ${businessInfo.phone}</div>` : ''}
-            <div>${receiptData.date} ${receiptData.time}</div>
+            <div class="store-name">${storeName}</div>
+            ${addressHtml}
+            ${phoneHtml}
+            <div>${dateTimeHtml}</div>
+            ${methodHtml}
+            ${customerHtml}
           </div>
-          <div class="items">
-            ${receiptData.items?.map(item => `
-              <div class="item-row">
-                <span>${item.name} x${item.quantity}</span>
-                <span>${formatCurrency(item.price * item.quantity)}</span>
-              </div>
-            `).join('')}
-          </div>
+          ${descHtml}
+          ${itemsRowsHtml ? `<div class="items">${itemsRowsHtml}</div>` : ''}
           <div class="total">
-            <strong>Total: ${formatCurrency(receiptData.amount)}</strong>
+            <strong>Total: ${escapeHtml(formatCurrency(receiptData.amount))}</strong>
+            ${utangFooterHtml}
           </div>
         </body>
       </html>
     `;
 
     try {
-      const { uri } = await Print.printToFileAsync({ html });
-      if (Platform.OS === 'web') {
-        const printWindow = window.open('', '_blank');
-        printWindow.document.write(html);
-        printWindow.document.close();
-        printWindow.print();
-      } else {
-        await Sharing.shareAsync(uri, { mimeType: 'application/pdf', dialogTitle: 'Print Receipt' });
-      }
+      await exportOrPrintHtml(html, 'Print Receipt');
     } catch (e) {
       console.error('Print error:', e);
     }
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade">
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.overlay}>
         <View style={styles.card}>
           <View style={styles.header}>
-            <Ionicons name="checkmark-circle" size={40} color={t.colors.success} />
-            <Text style={styles.title}>Transaction Complete</Text>
+            <Ionicons
+              name={
+                saleBreakdown && saleBreakdown.balanceDue > 0
+                  ? 'document-text'
+                  : 'checkmark-circle'
+              }
+              size={40}
+              color={
+                saleBreakdown && saleBreakdown.balanceDue > 0
+                  ? t.colors.secondary
+                  : t.colors.success
+              }
+            />
+            <Text style={styles.title}>{biz?.business_name || 'Transaction Receipt'}</Text>
           </View>
           <ScrollView style={styles.details}>
-            <Text style={styles.label}>Date: {receiptData.date} {receiptData.time}</Text>
-            <Text style={styles.label}>Type: {receiptData.type === 'sale' ? 'Income' : 'Expense'}</Text>
-            <Text style={styles.label}>Amount: {formatCurrency(receiptData.amount)}</Text>
-            {receiptData.description ? <Text style={styles.label}>Description: {receiptData.description}</Text> : null}
-            {receiptData.items && receiptData.items.length > 0 && (
+            <Text style={styles.label}>
+              Date: {formatDate(receiptData.date)} {receiptData.time}
+            </Text>
+            <Text style={styles.label}>
+              Type: {receiptData.type === 'sale' ? 'Income' : 'Expense'} (
+              {receiptData.payment_method || 'Cash'})
+            </Text>
+            {receiptData.customer_name ? (
+              <Text style={styles.label}>Customer: {receiptData.customer_name}</Text>
+            ) : null}
+            {receiptData.category_id ? (
+              <Text style={styles.label}>Category: {receiptData.category_id}</Text>
+            ) : null}
+            <Text style={styles.label}>Total Amount: {formatCurrency(receiptData.amount)}</Text>
+            {saleBreakdown && saleBreakdown.balanceDue > 0 ? (
+              <View style={styles.utangSummary}>
+                <Text style={styles.utangLine}>
+                  Paid Now: {formatCurrency(saleBreakdown.collected)}
+                </Text>
+                <Text style={styles.utangDueLine}>
+                  Balance Due (Utang): {formatCurrency(saleBreakdown.balanceDue)}
+                </Text>
+                {receiptData.due_date ? (
+                  <Text style={styles.utangLine}>
+                    Due Date: {formatDate(receiptData.due_date)}
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
+            {receiptData.description ? (
+              <Text style={styles.label}>Description: {receiptData.description}</Text>
+            ) : null}
+            {items.length > 0 && (
               <View style={styles.itemsTable}>
                 <Text style={styles.sectionTitle}>Items</Text>
-                {receiptData.items.map((item, index) => (
-                  <View key={index} style={styles.itemRow}>
-                    <Text style={styles.itemName}>{item.name} x{item.quantity}</Text>
-                    <Text style={styles.itemTotal}>{formatCurrency(item.price * item.quantity)}</Text>
+                {items.map((item, index) => (
+                  <View key={`${item.item_id || index}`} style={styles.itemRow}>
+                    <Text style={styles.itemName}>
+                      {item.name} x{item.quantity}
+                    </Text>
+                    <Text style={styles.itemTotal}>
+                      {formatCurrency((Number(item.price) || 0) * (Number(item.quantity) || 0))}
+                    </Text>
                   </View>
                 ))}
               </View>
@@ -105,9 +180,12 @@ const styles = StyleSheet.create({
   overlay: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: t.colors.overlay },
   card: { width: '85%', maxHeight: '80%', backgroundColor: t.colors.surface, borderRadius: 20, padding: 20, ...t.shadows.xl },
   header: { alignItems: 'center', marginBottom: 16 },
-  title: { fontSize: 20, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.dark, marginTop: 8 },
+  title: { fontSize: 20, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.dark, marginTop: 8, textAlign: 'center' },
   details: { marginBottom: 16 },
   label: { fontSize: 14, fontFamily: t.typography.body, color: t.colors.dark, marginBottom: 6 },
+  utangSummary: { backgroundColor: t.colors.secondaryLight, borderRadius: 10, padding: 10, marginVertical: 6 },
+  utangLine: { fontSize: 13, fontFamily: t.typography.bodyMedium, color: t.colors.dark, marginBottom: 2 },
+  utangDueLine: { fontSize: 14, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.secondary, marginBottom: 2 },
   sectionTitle: { fontSize: 16, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.dark, marginTop: 12, marginBottom: 8 },
   itemsTable: {},
   itemRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: t.colors.border },

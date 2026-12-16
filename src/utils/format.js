@@ -1,27 +1,32 @@
 import { useAuth } from '../context/AuthContext';
 
 export const useFormat = () => {
-  const { activeBusinessId, businesses } = useAuth();
-  const activeBiz = businesses.find(b => b.id === activeBusinessId);
-  const dateFormat = activeBiz?.date_format || 'MM/DD/YYYY';
-  const currencySymbol = '₱';
+  const { activeBusinessId, businesses = [], settings } = useAuth();
+  const activeBiz = businesses.find((b) => b.id === activeBusinessId);
+  const dateFormat = activeBiz?.date_format || settings?.date_format || 'MM/DD/YYYY';
+  const currencySymbol = settings?.currency_symbol || activeBiz?.currency_symbol || '₱';
 
   const formatCurrency = (amount) => {
     const num = Number(amount);
-    if (isNaN(num)) return `${currencySymbol}0.00`;
-    return `${currencySymbol}${num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    if (Number.isNaN(num)) return `${currencySymbol}0.00`;
+    const sign = num < 0 ? '-' : '';
+    return `${sign}${currencySymbol}${Math.abs(num).toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
   };
 
   const formatDate = (dateStr) => {
     if (!dateStr) return '';
-    const parts = dateStr.split('-');
+    const datePart = String(dateStr).split('T')[0];
+    const parts = datePart.split('-');
     if (parts.length !== 3) return dateStr;
     const [year, month, day] = parts;
     switch (dateFormat) {
       case 'DD/MM/YYYY':
         return `${day}/${month}/${year}`;
       case 'YYYY-MM-DD':
-        return dateStr;
+        return datePart;
       default:
         return `${month}/${day}/${year}`;
     }

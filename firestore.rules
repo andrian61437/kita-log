@@ -1,18 +1,423 @@
-rules_version='2'
+rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // =========================================================================
+    // GLOBAL AUTHENTICATION & TYPE / SIZE VALIDATION HELPERS
+    // =========================================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) || isValidString(data[field], minLen, maxLen);
+    }
+
+    function isNullableString(data, field, minLen, maxLen) {
+      return !(field in data) || data[field] == null || isValidString(data[field], minLen, maxLen);
+    }
+
+    function isNumber(val) {
+      return val is int || val is float;
+    }
+
+    function isNonNegativeNumber(val) {
+      return isNumber(val) && val >= 0 && val <= 1000000000000;
+    }
+
+    function isPositiveNumber(val) {
+      return isNumber(val) && val > 0 && val <= 1000000000000;
+    }
+
+    function isFieldUnchanged(newData, oldData, field) {
+      return !(field in oldData)
+        || (field in newData && newData[field] == oldData[field]);
+    }
+
+    function isBusinessOwner(businessId) {
+      return isSignedIn()
+        && businessId is string
+        && businessId.size() > 0
+        && businessId.size() <= 128
+        && exists(/databases/$(database)/documents/businesses/$(businessId))
+        && get(/databases/$(database)/documents/businesses/$(businessId)).data.owner_uid == request.auth.uid;
+    }
+
+    // =========================================================================
+    // DOMAIN SCHEMA VALIDATORS (SHARED ACROSS CREATE & UPDATE)
+    // =========================================================================
+
+    function isValidUser(data) {
+      return data.keys().hasOnly([
+          'username',
+          'email',
+          'company_name',
+          'created_at',
+          'updated_at'
+        ])
+        && 'username' in data && isValidString(data.username, 1, 100)
+        && 'email' in data && isValidString(data.email, 3, 254)
+        && isOptionalString(data, 'company_name', 0, 150)
+        && isOptionalString(data, 'created_at', 0, 40)
+        && isOptionalString(data, 'updated_at', 0, 40);
+    }
+
+    function isValidUserSettings(data) {
+      return data.keys().hasOnly([
+          'business_limit_unlocked',
+          'currency_symbol',
+          'date_format',
+          'notification_token',
+          'notifications_enabled',
+          'avatar_color',
+          'created_at',
+          'updated_at'
+        ])
+        && (!('business_limit_unlocked' in data) || data.business_limit_unlocked is bool)
+        && isOptionalString(data, 'currency_symbol', 1, 10)
+        && isOptionalString(data, 'date_format', 1, 20)
+        && isNullableString(data, 'notification_token', 0, 300)
+        && (!('notifications_enabled' in data) || data.notifications_enabled is bool)
+        && isOptionalString(data, 'avatar_color', 0, 30)
+        && isOptionalString(data, 'created_at', 0, 40)
+        && isOptionalString(data, 'updated_at', 0, 40);
+    }
+
+    function isValidBusiness(data) {
+      return data.keys().hasOnly([
+          'owner_uid',
+          'business_name',
+          'business_type',
+          'currency_symbol',
+          'date_format',
+          'address',
+          'phone',
+          'created_at',
+          'updated_at'
+        ])
+        && 'owner_uid' in data && isValidString(data.owner_uid, 1, 128)
+        && 'business_name' in data && isValidString(data.business_name, 1, 150)
+        && 'business_type' in data && isValidString(data.business_type, 1, 100)
+        && isOptionalString(data, 'currency_symbol', 0, 10)
+        && isOptionalString(data, 'date_format', 0, 20)
+        && isOptionalString(data, 'address', 0, 300)
+        && isOptionalString(data, 'phone', 0, 40)
+        && isOptionalString(data, 'created_at', 0, 40)
+        && isOptionalString(data, 'updated_at', 0, 40);
+    }
+
+    function isValidBusinessMembersContainer(data, businessId) {
+      return data.keys().size() <= 10
+        && data.keys().hasOnly([
+          'business_id',
+          'owner_uid',
+          'business_name',
+          'member_count',
+          'created_at',
+          'updated_at'
+        ])
+        && (!('business_id' in data) || (isValidString(data.business_id, 1, 128) && data.business_id == businessId))
+        && (!('owner_uid' in data) || (isValidString(data.owner_uid, 1, 128) && data.owner_uid == request.auth.uid))
+        && isOptionalString(data, 'business_name', 0, 150)
+        && (!('member_count' in data) || (data.member_count is int && data.member_count >= 0 && data.member_count <= 10000))
+        && isOptionalString(data, 'created_at', 0, 40)
+        && isOptionalString(data, 'updated_at', 0, 40);
+    }
+
+    function isValidBusinessMember(data, memberId) {
+      return data.keys().hasOnly(['role', 'added_at', 'uid'])
+        && 'role' in data && data.role is string && data.role in ['member', 'staff', 'viewer']
+        && (!('uid' in data) || (isValidString(data.uid, 1, 128) && data.uid == memberId))
+        && isOptionalString(data, 'added_at', 0, 40);
+    }
+
+    function isValidInventoryItem(data) {
+      return data.keys().hasOnly([
+          'business_id',
+          'item_name',
+          'category',
+          'unit',
+          'cost_price',
+          'selling_price',
+          'current_stock',
+          'low_stock_threshold',
+          'barcode',
+          'created_at',
+          'updated_at'
+        ])
+        && 'business_id' in data && isValidString(data.business_id, 1, 128)
+        && 'item_name' in data && isValidString(data.item_name, 1, 200)
+        && 'category' in data && isValidString(data.category, 1, 100)
+        && 'unit' in data && isValidString(data.unit, 1, 50)
+        && 'cost_price' in data && isNonNegativeNumber(data.cost_price)
+        && 'selling_price' in data && isNonNegativeNumber(data.selling_price)
+        && 'current_stock' in data && isNonNegativeNumber(data.current_stock)
+        && 'low_stock_threshold' in data && isNonNegativeNumber(data.low_stock_threshold)
+        && isOptionalString(data, 'barcode', 0, 100)
+        && isOptionalString(data, 'created_at', 0, 40)
+        && isOptionalString(data, 'updated_at', 0, 40);
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasOnly([
+          'business_id',
+          'type',
+          'amount',
+          'description',
+          'category_id',
+          'date',
+          'time',
+          'items',
+          'item_id',
+          'quantity',
+          'recurring_id',
+          'payment_method',
+          'payment_status',
+          'is_utang',
+          'amount_paid',
+          'balance_due',
+          'customer_name',
+          'customer_phone',
+          'due_date',
+          'payment_history',
+          'total_cost',
+          'restock_item_id',
+          'created_at',
+          'updated_at'
+        ])
+        && 'business_id' in data && isValidString(data.business_id, 1, 128)
+        && 'type' in data && data.type is string && data.type in ['sale', 'expense']
+        && 'amount' in data && isNonNegativeNumber(data.amount)
+        && 'description' in data && isValidString(data.description, 0, 500)
+        && 'date' in data && isValidString(data.date, 1, 20)
+        && 'time' in data && isValidString(data.time, 0, 20)
+        && isOptionalString(data, 'category_id', 0, 100)
+        && (!('items' in data) || (data.items is list && data.items.size() <= 100))
+        && isNullableString(data, 'item_id', 0, 128)
+        && (!('quantity' in data) || isNonNegativeNumber(data.quantity))
+        && isOptionalString(data, 'recurring_id', 0, 128)
+        && isOptionalString(data, 'payment_method', 0, 30)
+        && (!('payment_status' in data) || (data.payment_status is string && data.payment_status in ['paid', 'unpaid', 'partial']))
+        && (!('is_utang' in data) || data.is_utang is bool)
+        && (!('amount_paid' in data) || isNonNegativeNumber(data.amount_paid))
+        && (!('balance_due' in data) || isNonNegativeNumber(data.balance_due))
+        && isOptionalString(data, 'customer_name', 0, 120)
+        && isOptionalString(data, 'customer_phone', 0, 40)
+        && isOptionalString(data, 'due_date', 0, 20)
+        && (!('payment_history' in data) || (data.payment_history is list && data.payment_history.size() <= 100))
+        && (!('total_cost' in data) || isNonNegativeNumber(data.total_cost))
+        && isNullableString(data, 'restock_item_id', 0, 128)
+        && isOptionalString(data, 'created_at', 0, 40)
+        && isOptionalString(data, 'updated_at', 0, 40);
+    }
+
+    function isValidBudget(data) {
+      return data.keys().hasOnly([
+          'business_id',
+          'category_id',
+          'month',
+          'amount',
+          'created_at',
+          'updated_at'
+        ])
+        && 'business_id' in data && isValidString(data.business_id, 1, 128)
+        && 'category_id' in data && isValidString(data.category_id, 1, 100)
+        && 'month' in data && isValidString(data.month, 1, 10)
+        && 'amount' in data && isPositiveNumber(data.amount)
+        && isOptionalString(data, 'created_at', 0, 40)
+        && isOptionalString(data, 'updated_at', 0, 40);
+    }
+
+    function isValidRecurringTransaction(data) {
+      return data.keys().hasOnly([
+          'business_id',
+          'name',
+          'amount',
+          'frequency',
+          'day_of_month',
+          'type',
+          'category_id',
+          'next_due',
+          'payment_method',
+          'created_at',
+          'updated_at'
+        ])
+        && 'business_id' in data && isValidString(data.business_id, 1, 128)
+        && 'name' in data && isValidString(data.name, 1, 200)
+        && 'amount' in data && isPositiveNumber(data.amount)
+        && 'frequency' in data && data.frequency is string && data.frequency in ['daily', 'weekly', 'monthly', 'yearly']
+        && 'type' in data && data.type is string && data.type in ['sale', 'expense']
+        && 'next_due' in data && isValidString(data.next_due, 1, 20)
+        && (!('day_of_month' in data) || (isNumber(data.day_of_month) && data.day_of_month >= 1 && data.day_of_month <= 31))
+        && isOptionalString(data, 'category_id', 0, 100)
+        && isOptionalString(data, 'payment_method', 0, 30)
+        && isOptionalString(data, 'created_at', 0, 40)
+        && isOptionalString(data, 'updated_at', 0, 40);
+    }
+
+    function isValidChatHistory(data) {
+      return data.keys().hasOnly([
+          'user_id',
+          'messages',
+          'title',
+          'created_at',
+          'updated_at'
+        ])
+        && 'user_id' in data && isValidString(data.user_id, 1, 128)
+        && 'messages' in data && data.messages is list && data.messages.size() <= 200
+        && isOptionalString(data, 'title', 0, 100)
+        && isOptionalString(data, 'created_at', 0, 40)
+        && isOptionalString(data, 'updated_at', 0, 40);
+    }
+
+    // =========================================================================
+    // COLLECTION ACCESS & VALIDATION RULES
+    // =========================================================================
+
+    // 1. User Profiles — strict owner-only access; user enumeration (list) denied
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if isOwner(userId)
+        && isValidUser(request.resource.data)
+        && (isFieldUnchanged(request.resource.data, resource.data, 'email')
+          || ('email' in request.auth.token && request.resource.data.email == request.auth.token.email))
+        && isFieldUnchanged(request.resource.data, resource.data, 'created_at');
+      allow delete: if isOwner(userId);
+    }
+
+    // 2. User Settings — strict owner-only; server-managed billing entitlement protected
+    match /user_settings/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidUserSettings(request.resource.data)
+        && (!('business_limit_unlocked' in request.resource.data)
+          || request.resource.data.business_limit_unlocked == false);
+      allow update: if isOwner(userId)
+        && isValidUserSettings(request.resource.data)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['business_limit_unlocked'])
+        && isFieldUnchanged(request.resource.data, resource.data, 'created_at');
+      allow delete: if isOwner(userId);
+    }
+
+    // 3. Businesses — owner-scoped CRUD; owner_uid immutable on update
+    match /businesses/{businessId} {
+      allow read, delete: if isSignedIn() && resource.data.owner_uid == request.auth.uid;
+      allow create: if isSignedIn()
+        && request.resource.data.owner_uid == request.auth.uid
+        && isValidBusiness(request.resource.data);
+      allow update: if isSignedIn()
+        && resource.data.owner_uid == request.auth.uid
+        && request.resource.data.owner_uid == resource.data.owner_uid
+        && isFieldUnchanged(request.resource.data, resource.data, 'created_at')
+        && isValidBusiness(request.resource.data);
+    }
+
+    // 4. Business Members — owner-managed ACLs; members can read their own membership doc
+    match /business_members/{businessId} {
+      allow read, delete: if isBusinessOwner(businessId);
+      allow create: if isBusinessOwner(businessId)
+        && isValidBusinessMembersContainer(request.resource.data, businessId);
+      allow update: if isBusinessOwner(businessId)
+        && isValidBusinessMembersContainer(request.resource.data, businessId)
+        && isFieldUnchanged(request.resource.data, resource.data, 'business_id')
+        && isFieldUnchanged(request.resource.data, resource.data, 'owner_uid')
+        && isFieldUnchanged(request.resource.data, resource.data, 'created_at');
+
+      match /members/{memberId} {
+        allow read: if isBusinessOwner(businessId) || isOwner(memberId);
+        allow create: if isBusinessOwner(businessId)
+          && isValidBusinessMember(request.resource.data, memberId);
+        allow update: if isBusinessOwner(businessId)
+          && isValidBusinessMember(request.resource.data, memberId)
+          && isFieldUnchanged(request.resource.data, resource.data, 'uid')
+          && isFieldUnchanged(request.resource.data, resource.data, 'added_at');
+        allow delete: if isBusinessOwner(businessId);
+      }
+    }
+
+    // 5. Inventory — business-owner scoped; business_id immutable on update
+    match /inventory/{itemId} {
+      allow read, delete: if isBusinessOwner(resource.data.business_id);
+      allow create: if isBusinessOwner(request.resource.data.business_id)
+        && isValidInventoryItem(request.resource.data);
+      allow update: if isBusinessOwner(resource.data.business_id)
+        && request.resource.data.business_id == resource.data.business_id
+        && isValidInventoryItem(request.resource.data);
+    }
+
+    // 6. Transactions — business-owner scoped; business_id immutable on update
+    match /transactions/{txId} {
+      allow read, delete: if isBusinessOwner(resource.data.business_id);
+      allow create: if isBusinessOwner(request.resource.data.business_id)
+        && isValidTransaction(request.resource.data);
+      allow update: if isBusinessOwner(resource.data.business_id)
+        && request.resource.data.business_id == resource.data.business_id
+        && isFieldUnchanged(request.resource.data, resource.data, 'created_at')
+        && isValidTransaction(request.resource.data);
+    }
+
+    // 7. Budgets — business-owner scoped; business_id immutable on update
+    match /budgets/{budgetId} {
+      allow read, delete: if isBusinessOwner(resource.data.business_id);
+      allow create: if isBusinessOwner(request.resource.data.business_id)
+        && isValidBudget(request.resource.data);
+      allow update: if isBusinessOwner(resource.data.business_id)
+        && request.resource.data.business_id == resource.data.business_id
+        && isFieldUnchanged(request.resource.data, resource.data, 'created_at')
+        && isValidBudget(request.resource.data);
+    }
+
+    // 8. Recurring Transactions — business-owner scoped; business_id immutable on update
+    match /recurring_transactions/{recId} {
+      allow read, delete: if isBusinessOwner(resource.data.business_id);
+      allow create: if isBusinessOwner(request.resource.data.business_id)
+        && isValidRecurringTransaction(request.resource.data);
+      allow update: if isBusinessOwner(resource.data.business_id)
+        && request.resource.data.business_id == resource.data.business_id
+        && isFieldUnchanged(request.resource.data, resource.data, 'created_at')
+        && isValidRecurringTransaction(request.resource.data);
+    }
+
+    // 9. Chat History — user-scoped; user_id immutable on update
+    match /chat_history/{chatId} {
+      allow read, delete: if isSignedIn() && resource.data.user_id == request.auth.uid;
+      allow create: if isSignedIn()
+        && request.resource.data.user_id == request.auth.uid
+        && isValidChatHistory(request.resource.data);
+      allow update: if isSignedIn()
+        && resource.data.user_id == request.auth.uid
+        && request.resource.data.user_id == resource.data.user_id
+        && isFieldUnchanged(request.resource.data, resource.data, 'created_at')
+        && isValidChatHistory(request.resource.data);
+    }
+
+    // 10. Notifications — server-created via Admin SDK; owner can read, mark read, or delete
+    match /notifications/{notifId} {
+      allow read, delete: if isSignedIn() && resource.data.user_id == request.auth.uid;
+      allow create: if false;
+      allow update: if isSignedIn()
+        && resource.data.user_id == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'updated_at'])
+        && ('read' in request.resource.data && request.resource.data.read is bool)
+        && isOptionalString(request.resource.data, 'updated_at', 0, 40);
+    }
+
+    // Default deny all unmatched paths
     match /{document=**} {
-      // This rule allows anyone with your database reference to view, edit,
-      // and delete all data in your database. It is useful for getting
-      // started, but it is configured to expire after 30 days because it
-      // leaves your app open to attackers. At that time, all client
-      // requests to your database will be denied.
-      //
-      // Make sure to write security rules for your app before that time, or
-      // else all client requests to your database will be denied until you
-      // update your rules.
-      allow read, write: if request.time < timestamp.date(2026, 9, 25);
+      allow read, write: if false;
     }
   }
 }

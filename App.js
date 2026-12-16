@@ -1,10 +1,21 @@
 import 'react-native-gesture-handler';
-import React, { useEffect } from 'react';
+import React from 'react';
 import { NavigationContainer } from '@react-navigation/native';
 import { ActivityIndicator, View, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { useFonts, SpaceGrotesk_400Regular, SpaceGrotesk_700Bold } from '@expo-google-fonts/space-grotesk';
-import { Inter_300Light, Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold } from '@expo-google-fonts/inter';
+import {
+  useFonts,
+  SpaceGrotesk_400Regular,
+  SpaceGrotesk_700Bold,
+} from '@expo-google-fonts/space-grotesk';
+import {
+  Inter_300Light,
+  Inter_400Regular,
+  Inter_500Medium,
+  Inter_600SemiBold,
+  Inter_700Bold,
+} from '@expo-google-fonts/inter';
+import { ThemeProvider } from './src/context/ThemeContext';
 import { LoadingProvider } from './src/context/LoadingContext';
 import { OfflineProvider } from './src/context/OfflineContext';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
@@ -34,8 +45,12 @@ const Root = () => {
 
   return (
     <NavigationContainer>
-      <OfflineBanner />
-      {user ? <MainNavigator /> : <AuthNavigator />}
+      <View style={styles.navRoot}>
+        <OfflineBanner />
+        <View style={styles.navBody}>
+          {user ? <MainNavigator /> : <AuthNavigator />}
+        </View>
+      </View>
     </NavigationContainer>
   );
 };
@@ -43,17 +58,34 @@ const Root = () => {
 export default function App() {
   return (
     <SafeAreaProvider>
-      <LoadingProvider>
-        <OfflineProvider>
-          <AuthProvider>
-            <Root />
-          </AuthProvider>
-        </OfflineProvider>
-      </LoadingProvider>
+      <ThemeProvider>
+        <LoadingProvider>
+          <OfflineProvider>
+            <AuthProvider>
+              <Root />
+            </AuthProvider>
+          </OfflineProvider>
+        </LoadingProvider>
+      </ThemeProvider>
     </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  loading: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#F8FAFC' },
+  loading: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+  },
+  navRoot: {
+    flex: 1,
+    minHeight: 0,
+    overflow: 'hidden',
+  },
+  navBody: {
+    flex: 1,
+    minHeight: 0,
+    overflow: 'hidden',
+  },
 });

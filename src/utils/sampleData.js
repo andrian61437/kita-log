@@ -1,3 +1,5 @@
+import { getLocalDateString } from './dateUtils';
+
 export const getSampleInventory = (businessType = 'Sari-sari Store') => {
   const baseItems = {
     'Sari-sari Store': [
@@ -33,11 +35,16 @@ export const getSampleInventory = (businessType = 'Sari-sari Store') => {
       { item_name: 'Envelope (Pack)', category: 'Office Supplies', unit: 'pack', cost_price: 15, selling_price: 30, current_stock: 35, low_stock_threshold: 8, barcode: 'MIC006' },
     ],
   };
-  return (baseItems[businessType] || baseItems['Sari-sari Store']).map(item => ({ ...item }));
+  return (baseItems[businessType] || baseItems['Sari-sari Store']).map((item) => ({ ...item }));
 };
 
-export const getSampleTransactions = (businessId) => [
-  { business_id: businessId, type: 'sale', amount: 450, description: 'Sold assorted items', date: new Date().toISOString().split('T')[0], time: '10:30', item_id: null, quantity: 0, created_at: new Date().toISOString() },
-  { business_id: businessId, type: 'expense', amount: 250, description: 'Restock supplies', date: new Date().toISOString().split('T')[0], time: '14:15', item_id: null, quantity: 0, created_at: new Date().toISOString() },
-  { business_id: businessId, type: 'sale', amount: 120, description: 'Sold snacks', date: new Date(Date.now() - 86400000).toISOString().split('T')[0], time: '09:00', item_id: null, quantity: 0, created_at: new Date().toISOString() },
-];
+export const getSampleTransactions = (businessId) => {
+  const today = getLocalDateString(new Date());
+  const yesterday = getLocalDateString(new Date(Date.now() - 86400000));
+  const nowIso = new Date().toISOString();
+  return [
+    { business_id: businessId, type: 'sale', amount: 450, description: 'Sold assorted items', date: today, time: '10:30', item_id: null, quantity: 0, created_at: nowIso },
+    { business_id: businessId, type: 'expense', amount: 250, description: 'Restock supplies', category_id: 'Supplies', date: today, time: '14:15', item_id: null, quantity: 0, created_at: nowIso },
+    { business_id: businessId, type: 'sale', amount: 120, description: 'Sold snacks', date: yesterday, time: '09:00', item_id: null, quantity: 0, created_at: nowIso },
+  ];
+};

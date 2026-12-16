@@ -3,22 +3,33 @@ import { View, Text, StyleSheet } from 'react-native';
 import Svg, { Line, Path, Circle, Text as SvgText, Defs, LinearGradient, Stop } from 'react-native-svg';
 import { t } from '../styles/designSystem';
 
-const CustomLineChart = ({ labels, sales, expenses, width, height }) => {
+const CustomLineChart = ({ labels = [], sales = [], expenses = [], width = 300, height = 220 }) => {
+  const safeLabels = labels.length > 0 ? labels : ['—'];
+  const safeSales = sales.length > 0 ? sales.map((n) => Number(n) || 0) : [0];
+  const safeExpenses = expenses.length > 0 ? expenses.map((n) => Number(n) || 0) : [0];
+
   const padding = { top: 20, right: 20, bottom: 40, left: 50 };
-  const chartWidth = width - padding.left - padding.right;
-  const chartHeight = height - padding.top - padding.bottom;
-  const maxValue = Math.max(...sales, ...expenses, 1);
+  const chartWidth = Math.max(width - padding.left - padding.right, 40);
+  const chartHeight = Math.max(height - padding.top - padding.bottom, 40);
+  const maxValue = Math.max(...safeSales, ...safeExpenses, 1);
   const minValue = 0;
   const range = maxValue - minValue || 1;
 
-  const getX = (index) => padding.left + (index * chartWidth) / Math.max(labels.length - 1, 1);
+  const getX = (index) => {
+    if (safeLabels.length <= 1) return padding.left + chartWidth / 2;
+    return padding.left + (index * chartWidth) / (safeLabels.length - 1);
+  };
   const getY = (value) => padding.top + chartHeight - ((value - minValue) / range) * chartHeight;
 
-  const salesPoints = sales.map((v, i) => `${getX(i)},${getY(v)}`).join(' ');
-  const expensesPoints = expenses.map((v, i) => `${getX(i)},${getY(v)}`).join(' ');
+  const salesCoords = safeSales.map((v, i) => ({ x: getX(i), y: getY(v) }));
+  const expensesCoords = safeExpenses.map((v, i) => ({ x: getX(i), y: getY(v) }));
 
-  const salesPath = `M${salesPoints.replace(/ /g, ' L')}`;
-  const expensesPath = `M${expensesPoints.replace(/ /g, ' L')}`;
+  const buildLinePath = (coords) =>
+    coords.map((pt, idx) => `${idx === 0 ? 'M' : 'L'}${pt.x},${pt.y}`).join(' ');
+
+  const salesPath = buildLinePath(salesCoords);
+  const expensesPath = buildLinePath(expensesCoords);
+  const baselineY = padding.top + chartHeight;
 
   return (
     <View style={styles.container}>
@@ -34,45 +45,77 @@ const CustomLineChart = ({ labels, sales, expenses, width, height }) => {
           </LinearGradient>
         </Defs>
 
-        {/* Grid lines */}
-        {[...Array(4)].map((_, i) => {
+        {/* Horizontal grid lines & Y-axis labels (top = maxValue, bottom = minValue) */}
+        {[0, 1, 2, 3].map((i) => {
           const y = padding.top + (i * chartHeight) / 3;
-          return <Line key={`grid-${i}`} x1={padding.left} y1={y} x2={width - padding.right} y2={y} stroke={t.colors.border} strokeDasharray="4,4" strokeWidth={1} />;
-        })}
-
-        {/* Y-axis labels */}
-        {[...Array(4)].map((_, i) => {
-          const value = Math.round(minValue + (range * i) / 3);
-          const y = padding.top + (i * chartHeight) / 3;
+          const value = Math.round(maxValue - (range * i) / 3);
           return (
-            <SvgText key={`y-${i}`} x={padding.left - 10} y={y + 4} fontSize={10} fill={t.colors.medium} textAnchor="end">
-              {value}
-            </SvgText>
+            <React.Fragment key={`grid-row-${i}`}>
+              <Line
+                x1={padding.left}
+                y1={y}
+                x2={width - padding.right}
+                y2={y}
+                stroke={t.colors.border}
+                strokeDasharray="4,4"
+                strokeWidth={1}
+              />
+              <SvgText
+                x={padding.left - 10}
+                y={y + 4}
+                fontSize={10}
+                fill={t.colors.medium}
+                textAnchor="end"
+              >
+                {value}
+              </SvgText>
+            </React.Fragment>
           );
         })}
 
         {/* X-axis labels */}
-        {labels.map((label, i) => (
-          <SvgText key={`x-${i}`} x={getX(i)} y={height - 10} fontSize={10} fill={t.colors.medium} textAnchor="middle">
+        {safeLabels.map((label, i) => (
+          <SvgText
+            key={`x-${i}`}
+            x={getX(i)}
+            y={height - 10}
+            fontSize={10}
+            fill={t.colors.medium}
+            textAnchor="middle"
+          >
             {label}
           </SvgText>
         ))}
 
         {/* Sales line and area */}
-        <Path d={`${salesPath} L${getX(sales.length - 1)},${padding.top + chartHeight} L${getX(0)},${padding.top + chartHeight} Z`} fill="url(#salesGradient)" stroke="none" />
-        <Path d={salesPath} stroke={t.colors.success} strokeWidth={2} fill="none" />
-        {salesPoints.split(' ').map((point, i) => {
-          const [x, y] = point.split(',').map(Number);
-          return <Circle key={`sales-dot-${i}`} cx={x} cy={y} r={3} fill={t.colors.success} />;
-        })}
+        {salesCoords.length > 1 && (
+          <Path
+            d={`${salesPath} L${salesCoords[salesCoords.length - 1].x},${baselineY} L${salesCoords[0].x},${baselineY} Z`}
+            fill="url(#salesGradient)"
+            stroke="none"
+          />
+        )}
+        {salesCoords.length > 1 && (
+          <Path d={salesPath} stroke={t.colors.success} strokeWidth={2} fill="none" />
+        )}
+        {salesCoords.map((pt, i) => (
+          <Circle key={`sales-dot-${i}`} cx={pt.x} cy={pt.y} r={3.5} fill={t.colors.success} />
+        ))}
 
         {/* Expenses line and area */}
-        <Path d={`${expensesPath} L${getX(expenses.length - 1)},${padding.top + chartHeight} L${getX(0)},${padding.top + chartHeight} Z`} fill="url(#expensesGradient)" stroke="none" />
-        <Path d={expensesPath} stroke={t.colors.danger} strokeWidth={2} fill="none" />
-        {expensesPoints.split(' ').map((point, i) => {
-          const [x, y] = point.split(',').map(Number);
-          return <Circle key={`expenses-dot-${i}`} cx={x} cy={y} r={3} fill={t.colors.danger} />;
-        })}
+        {expensesCoords.length > 1 && (
+          <Path
+            d={`${expensesPath} L${expensesCoords[expensesCoords.length - 1].x},${baselineY} L${expensesCoords[0].x},${baselineY} Z`}
+            fill="url(#expensesGradient)"
+            stroke="none"
+          />
+        )}
+        {expensesCoords.length > 1 && (
+          <Path d={expensesPath} stroke={t.colors.danger} strokeWidth={2} fill="none" />
+        )}
+        {expensesCoords.map((pt, i) => (
+          <Circle key={`expenses-dot-${i}`} cx={pt.x} cy={pt.y} r={3.5} fill={t.colors.danger} />
+        ))}
       </Svg>
 
       <View style={styles.legend}>

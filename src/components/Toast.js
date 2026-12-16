@@ -10,27 +10,46 @@ const Toast = ({ message, visible, type = 'success', onHide }) => {
   useEffect(() => {
     if (visible) {
       Animated.parallel([
-        Animated.timing(opacity, { toValue: 1, duration: 300, useNativeDriver: true }),
+        Animated.timing(opacity, { toValue: 1, duration: 250, useNativeDriver: true }),
         Animated.spring(translateY, { toValue: 0, damping: 15, stiffness: 150, useNativeDriver: true }),
       ]).start();
       const timer = setTimeout(() => {
         Animated.parallel([
-          Animated.timing(opacity, { toValue: 0, duration: 300, useNativeDriver: true }),
-          Animated.timing(translateY, { toValue: 20, duration: 300, useNativeDriver: true }),
+          Animated.timing(opacity, { toValue: 0, duration: 250, useNativeDriver: true }),
+          Animated.timing(translateY, { toValue: 20, duration: 250, useNativeDriver: true }),
         ]).start(() => onHide && onHide());
       }, 2500);
       return () => clearTimeout(timer);
     }
-  }, [visible]);
+  }, [visible, message]);
 
   if (!visible) return null;
 
-  const icon = type === 'success' ? 'checkmark-circle' : type === 'error' ? 'alert-circle' : 'information-circle';
-  const bgColor = type === 'success' ? t.colors.success : type === 'error' ? t.colors.danger : t.colors.primary;
+  const icon =
+    type === 'success'
+      ? 'checkmark-circle'
+      : type === 'error'
+      ? 'alert-circle'
+      : 'information-circle';
+  const accentColor =
+    type === 'success'
+      ? t.colors.success
+      : type === 'error'
+      ? t.colors.danger
+      : t.colors.primary;
 
   return (
-    <Animated.View style={[styles.toast, { opacity, transform: [{ translateY }], backgroundColor: t.colors.dark }]}>
-      <Ionicons name={icon} size={20} color={t.colors.white} />
+    <Animated.View
+      style={[
+        styles.toast,
+        {
+          opacity,
+          transform: [{ translateY }],
+          borderLeftColor: accentColor,
+        },
+      ]}
+    >
+      <Ionicons name={icon} size={20} color={accentColor} />
       <Text style={styles.text}>{message}</Text>
     </Animated.View>
   );
@@ -46,6 +65,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: t.spacing.md,
     padding: t.spacing.lg,
+    backgroundColor: t.colors.dark,
+    borderLeftWidth: 4,
     borderRadius: t.radius.button,
     ...t.shadows.xl,
   },

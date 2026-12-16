@@ -5,18 +5,21 @@ import {
   ScrollView,
   StyleSheet,
   StatusBar,
-  TouchableOpacity,
   RefreshControl,
   Animated,
-  ActivityIndicator,
 } from 'react-native';
-import { collection, query, where, getDocs } from 'firebase/firestore';
+import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
-import { db } from '../../firebase';
 import { useAuth } from '../context/AuthContext';
-import { useOffline } from '../context/OfflineContext';
+import { getDocuments } from '../services/firestoreService';
 import { t } from '../styles/designSystem';
 import { useFormat } from '../utils/format';
+import { getCurrentMonthString, getMonthStartString } from '../utils/dateUtils';
+import {
+  computeWalletBreakdown,
+  getSaleCollectionBreakdown,
+  PAYMENT_METHODS,
+} from '../utils/analyticsUtils';
 import PressableScale from '../components/PressableScale';
 
 const SkeletonPulse = ({ style, delay = 0 }) => {
@@ -24,21 +27,31 @@ const SkeletonPulse = ({ style, delay = 0 }) => {
   useEffect(() => {
     const animation = Animated.loop(
       Animated.sequence([
-        Animated.timing(opacity, { toValue: 1, duration: 800, delay, useNativeDriver: false }),
-        Animated.timing(opacity, { toValue: 0.5, duration: 800, useNativeDriver: false }),
+        Animated.timing(opacity, { toValue: 1, duration: 800, delay, useNativeDriver: true }),
+        Animated.timing(opacity, { toValue: 0.5, duration: 800, useNativeDriver: true }),
       ])
     );
     animation.start();
     return () => animation.stop();
-  }, []);
+  }, [delay, opacity]);
   return <Animated.View style={[styles.skeletonBlock, style, { opacity }]} />;
 };
 
-const DashboardScreen = ({ navigation }) => {
+const DashboardScreen = ({ navigation, onOpenUtang, refreshKey }) => {
   const { user, activeBusinessId, openAddBusinessModal } = useAuth();
   const { formatCurrency, formatDate } = useFormat();
-  const { isOffline, pendingOperations, syncNow, isSyncing } = useOffline();
-  const [stats, setStats] = useState({ balance: 0, income: 0, expenses: 0, budgetSpent: 0, budgetLimit: 0, items: 0, lowStock: 0 });
+  const [stats, setStats] = useState({
+    cashBalance: 0,
+    collectedIncome: 0,
+    uncollectedUtang: 0,
+    utangCount: 0,
+    expenses: 0,
+    budgetSpent: 0,
+    budgetLimit: 0,
+    items: 0,
+    lowStock: 0,
+    wallets: computeWalletBreakdown([]),
+  });
   const [recentTransactions, setRecentTransactions] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -49,46 +62,112 @@ const DashboardScreen = ({ navigation }) => {
       setLoading(false);
       return;
     }
-    if (isRefresh) setRefreshing(true); else setLoading(true);
+    if (isRefresh) setRefreshing(true);
+    else setLoading(true);
+
     try {
-      const now = new Date();
-      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0];
-      const monthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-      const allTxQ = query(collection(db, 'transactions'), where('business_id', '==', activeBusinessId));
-      const allSnap = await getDocs(allTxQ);
-      let income = 0, expenses = 0, monthExpenses = 0;
-      const allTx = [];
-      allSnap.forEach(doc => {
-        const d = doc.data();
-        allTx.push({ id: doc.id, ...d });
-        if (d.type === 'sale') income += d.amount;
-        else { expenses += d.amount; if (d.date >= monthStart) monthExpenses += d.amount; }
+      const monthStart = getMonthStartString();
+      const monthStr = getCurrentMonthString();
+
+      const [allTx, invDocs, budgetDocs] = await Promise.all([
+        getDocuments(
+          'transactions',
+          [{ field: 'business_id', operator: '==', value: activeBusinessId }],
+          { orderByField: 'date', orderDirection: 'desc', limit: 250 }
+        ),
+        getDocuments('inventory', [
+          { field: 'business_id', operator: '==', value: activeBusinessId },
+        ]),
+        getDocuments('budgets', [
+          { field: 'business_id', operator: '==', value: activeBusinessId },
+          { field: 'month', operator: '==', value: monthStr },
+        ]),
+      ]);
+
+      let collectedIncome = 0;
+      let uncollectedUtang = 0;
+      let utangCount = 0;
+      let expenses = 0;
+      let monthExpenses = 0;
+
+      allTx.forEach((d) => {
+        const amt = Number(d.amount) || 0;
+        if (d.type === 'sale') {
+          const { collected, balanceDue } = getSaleCollectionBreakdown(d);
+          collectedIncome += collected;
+          if (balanceDue > 0) {
+            uncollectedUtang += balanceDue;
+            utangCount++;
+          }
+        } else {
+          expenses += amt;
+          if (d.date >= monthStart) {
+            monthExpenses += amt;
+          }
+        }
       });
-      const sorted = allTx.sort((a, b) => b.date?.localeCompare(a.date) || b.time?.localeCompare(a.time));
+
+      const wallets = computeWalletBreakdown(allTx);
+
+      const sorted = [...allTx].sort(
+        (a, b) =>
+          (b.date || '').localeCompare(a.date || '') ||
+          (b.time || '').localeCompare(a.time || '')
+      );
       setRecentTransactions(sorted.slice(0, 5));
 
-      const invQ = query(collection(db, 'inventory'), where('business_id', '==', activeBusinessId));
-      const invSnap = await getDocs(invQ);
       let lowStockCount = 0;
-      invSnap.forEach(doc => { const d = doc.data(); if (d.current_stock <= d.low_stock_threshold) lowStockCount++; });
+      invDocs.forEach((d) => {
+        if (Number(d.current_stock) <= Number(d.low_stock_threshold)) {
+          lowStockCount++;
+        }
+      });
 
-      const bQ = query(collection(db, 'budgets'), where('business_id', '==', activeBusinessId), where('month', '==', monthStr));
-      const bSnap = await getDocs(bQ);
+      const byCategory = new Map();
+      budgetDocs.forEach((b) => {
+        if (b.category_id) byCategory.set(b.category_id, Number(b.amount) || 0);
+      });
       let budgetLimit = 0;
-      bSnap.forEach(doc => { budgetLimit += doc.data().amount; });
+      byCategory.forEach((amt) => {
+        budgetLimit += amt;
+      });
 
-      setStats({ balance: income - expenses, income, expenses, budgetSpent: monthExpenses, budgetLimit, items: invSnap.size, lowStock: lowStockCount });
-      Animated.timing(fadeAnim, { toValue: 1, duration: 400, useNativeDriver: false }).start();
+      setStats({
+        cashBalance: collectedIncome - expenses,
+        collectedIncome,
+        uncollectedUtang,
+        utangCount,
+        expenses,
+        budgetSpent: monthExpenses,
+        budgetLimit,
+        items: invDocs.length,
+        lowStock: lowStockCount,
+        wallets,
+      });
+
+      Animated.timing(fadeAnim, { toValue: 1, duration: 350, useNativeDriver: true }).start();
     } catch (e) {
-      console.error(e);
+      console.error('Dashboard fetch error:', e);
     } finally {
-      if (isRefresh) setRefreshing(false); else setLoading(false);
+      if (isRefresh) setRefreshing(false);
+      else setLoading(false);
     }
-  }, [user, activeBusinessId]);
+  }, [user, activeBusinessId, fadeAnim]);
 
-  useEffect(() => { fetchStats(); }, [fetchStats]);
+  useFocusEffect(
+    useCallback(() => {
+      fetchStats();
+    }, [fetchStats])
+  );
 
-  const budgetPercent = stats.budgetLimit > 0 ? Math.min(Math.round((stats.budgetSpent / stats.budgetLimit) * 100), 100) : 0;
+  useEffect(() => {
+    if (refreshKey > 0) fetchStats();
+  }, [refreshKey, fetchStats]);
+
+  const budgetPercent =
+    stats.budgetLimit > 0
+      ? Math.min(Math.round((stats.budgetSpent / stats.budgetLimit) * 100), 100)
+      : 0;
 
   if (!activeBusinessId) {
     return (
@@ -131,68 +210,107 @@ const DashboardScreen = ({ navigation }) => {
       <StatusBar barStyle="dark-content" backgroundColor={t.colors.background} />
       <ScrollView
         contentContainerStyle={styles.scroll}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => fetchStats(true)} />}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={() => fetchStats(true)} />
+        }
         showsVerticalScrollIndicator={false}
       >
         <Animated.View style={{ opacity: fadeAnim }}>
-          {/* Offline Banner */}
-          {isOffline && (
-            <View style={styles.offlineBanner}>
-              <Ionicons name="cloud-offline-outline" size={18} color={t.colors.white} />
-              <Text style={styles.offlineText}>Offline Mode</Text>
-              {pendingOperations > 0 && (
-                <Text style={styles.offlinePending}>{pendingOperations} pending</Text>
-              )}
-              {isSyncing && <ActivityIndicator size="small" color={t.colors.white} style={{ marginLeft: 8 }} />}
-              {!isSyncing && pendingOperations > 0 && (
-                <TouchableOpacity onPress={syncNow} style={styles.syncBtn}>
-                  <Text style={styles.syncBtnText}>Sync</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          )}
-
+          {/* Cash Collected vs Utang Hero */}
           <View style={styles.heroCard}>
-            <Text style={styles.heroLabel}>Total Net Balance</Text>
-            <Text style={styles.heroValue}>{formatCurrency(stats.balance)}</Text>
+            <Text style={styles.heroLabel}>Net Cash Collected</Text>
+            <Text style={styles.heroValue}>{formatCurrency(stats.cashBalance)}</Text>
             <View style={styles.metricRow}>
               <View style={[styles.metricChip, { backgroundColor: t.colors.successLight }]}>
                 <Ionicons name="arrow-up" size={14} color={t.colors.success} />
-                <Text style={[styles.metricText, { color: t.colors.success }]}>+{formatCurrency(stats.income)}</Text>
+                <Text style={[styles.metricText, { color: t.colors.success }]}>
+                  +{formatCurrency(stats.collectedIncome)}
+                </Text>
               </View>
               <View style={[styles.metricChip, { backgroundColor: t.colors.dangerLight }]}>
                 <Ionicons name="arrow-down" size={14} color={t.colors.danger} />
-                <Text style={[styles.metricText, { color: t.colors.danger }]}>-{formatCurrency(stats.expenses)}</Text>
+                <Text style={[styles.metricText, { color: t.colors.danger }]}>
+                  -{formatCurrency(stats.expenses)}
+                </Text>
               </View>
             </View>
           </View>
 
-          <View style={styles.statsGrid}>
-            <View style={styles.statCard}>
-              <View style={[styles.statIcon, { backgroundColor: t.colors.successLight }]}><Ionicons name="trending-up" size={20} color={t.colors.success} /></View>
-              <Text style={styles.statLabel}>Income</Text>
-              <Text style={styles.statValue}>{formatCurrency(stats.income)}</Text>
+          {/* Lista / Utang Quick Banner */}
+          <PressableScale
+            style={styles.utangBanner}
+            onPress={() => onOpenUtang?.()}
+          >
+            <View style={styles.utangBannerLeft}>
+              <View style={styles.utangIconBox}>
+                <Ionicons name="book-outline" size={20} color={t.colors.secondary} />
+              </View>
+              <View>
+                <Text style={styles.utangBannerTitle}>Lista / Utang (Collectibles)</Text>
+                <Text style={styles.utangBannerSub}>
+                  {stats.utangCount > 0
+                    ? `${stats.utangCount} unpaid customer account(s) — tap to collect`
+                    : 'All customer credit settled — tap to view ledger'}
+                </Text>
+              </View>
             </View>
-            <View style={styles.statCard}>
-              <View style={[styles.statIcon, { backgroundColor: t.colors.dangerLight }]}><Ionicons name="trending-down" size={20} color={t.colors.danger} /></View>
-              <Text style={styles.statLabel}>Expenses</Text>
-              <Text style={styles.statValue}>{formatCurrency(stats.expenses)}</Text>
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={styles.utangBannerAmount}>
+                {formatCurrency(stats.uncollectedUtang)}
+              </Text>
+              <Ionicons name="chevron-forward" size={16} color={t.colors.medium} />
+            </View>
+          </PressableScale>
+
+          {/* Wallet / Drawer Reconciliation Split */}
+          <View style={styles.walletCard}>
+            <Text style={styles.walletTitle}>Cash & E-Wallet Drawer</Text>
+            <View style={styles.walletGrid}>
+              {PAYMENT_METHODS.map((method) => {
+                const netVal = stats.wallets[method]?.net || 0;
+                return (
+                  <View key={method} style={styles.walletPill}>
+                    <Text style={styles.walletMethod}>{method}</Text>
+                    <Text
+                      style={[
+                        styles.walletAmt,
+                        { color: netVal < 0 ? t.colors.danger : t.colors.dark },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {formatCurrency(netVal)}
+                    </Text>
+                  </View>
+                );
+              })}
             </View>
           </View>
 
           <View style={styles.statsGrid}>
-            <View style={styles.statCard}>
-              <View style={[styles.statIcon, { backgroundColor: t.colors.primaryLight }]}><Ionicons name="cube-outline" size={20} color={t.colors.primary} /></View>
+            <PressableScale
+              style={styles.statCard}
+              onPress={() => navigation?.navigate?.('Stock')}
+            >
+              <View style={[styles.statIcon, { backgroundColor: t.colors.primaryLight }]}>
+                <Ionicons name="cube-outline" size={20} color={t.colors.primary} />
+              </View>
               <Text style={styles.statLabel}>Stock</Text>
               <Text style={styles.statValue}>{stats.items}</Text>
               {stats.lowStock > 0 && <Text style={styles.statSub}>{stats.lowStock} low</Text>}
-            </View>
-            <View style={styles.statCard}>
-              <View style={[styles.statIcon, { backgroundColor: t.colors.secondaryLight }]}><Ionicons name="wallet-outline" size={20} color={t.colors.secondary} /></View>
-              <Text style={styles.statLabel}>Budget</Text>
+            </PressableScale>
+            <PressableScale
+              style={styles.statCard}
+              onPress={() => navigation?.navigate?.('Insights')}
+            >
+              <View style={[styles.statIcon, { backgroundColor: t.colors.secondaryLight }]}>
+                <Ionicons name="wallet-outline" size={20} color={t.colors.secondary} />
+              </View>
+              <Text style={styles.statLabel}>Month Budget</Text>
               <Text style={styles.statValue}>{budgetPercent}%</Text>
-              <Text style={styles.statSub}>{formatCurrency(stats.budgetSpent)} / {formatCurrency(stats.budgetLimit)}</Text>
-            </View>
+              <Text style={styles.statSub}>
+                {formatCurrency(stats.budgetSpent)} / {formatCurrency(stats.budgetLimit)}
+              </Text>
+            </PressableScale>
           </View>
 
           <View style={styles.sectionHeader}>
@@ -202,18 +320,64 @@ const DashboardScreen = ({ navigation }) => {
             </PressableScale>
           </View>
           {recentTransactions.length > 0 ? (
-            recentTransactions.map(tx => (
-              <View key={tx.id} style={styles.txCard}>
-                <View style={[styles.txIcon, { backgroundColor: tx.type === 'sale' ? t.colors.successLight : t.colors.dangerLight }]}>
-                  <Ionicons name={tx.type === 'sale' ? 'arrow-up-circle' : 'arrow-down-circle'} size={18} color={tx.type === 'sale' ? t.colors.success : t.colors.danger} />
+            recentTransactions.map((tx) => {
+              const utangDue =
+                tx.type === 'sale' ? getSaleCollectionBreakdown(tx).balanceDue : 0;
+              return (
+                <View key={tx.id} style={styles.txCard}>
+                  <View
+                    style={[
+                      styles.txIcon,
+                      {
+                        backgroundColor:
+                          tx.type === 'sale'
+                            ? utangDue > 0
+                              ? t.colors.secondaryLight
+                              : t.colors.successLight
+                            : t.colors.dangerLight,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name={tx.type === 'sale' ? 'arrow-up-circle' : 'arrow-down-circle'}
+                      size={18}
+                      color={
+                        tx.type === 'sale'
+                          ? utangDue > 0
+                            ? t.colors.secondary
+                            : t.colors.success
+                          : t.colors.danger
+                      }
+                    />
+                  </View>
+                  <View style={styles.txInfo}>
+                    <Text style={styles.txName} numberOfLines={1}>
+                      {tx.description}
+                    </Text>
+                    <Text style={styles.txMeta}>
+                      {formatDate(tx.date)} • {tx.payment_method || 'Cash'}
+                      {utangDue > 0 ? ` • Utang (${tx.customer_name || 'Customer'})` : ''}
+                    </Text>
+                  </View>
+                  <Text
+                    style={[
+                      styles.txAmount,
+                      {
+                        color:
+                          tx.type === 'sale'
+                            ? utangDue > 0
+                              ? t.colors.secondary
+                              : t.colors.success
+                            : t.colors.danger,
+                      },
+                    ]}
+                  >
+                    {tx.type === 'sale' ? '+' : '-'}
+                    {formatCurrency(tx.amount)}
+                  </Text>
                 </View>
-                <View style={styles.txInfo}>
-                  <Text style={styles.txName} numberOfLines={1}>{tx.description}</Text>
-                  <Text style={styles.txMeta}>{formatDate(tx.date)} • {tx.time}</Text>
-                </View>
-                <Text style={[styles.txAmount, { color: tx.type === 'sale' ? t.colors.success : t.colors.danger }]}>{tx.type === 'sale' ? '+' : '-'}{formatCurrency(tx.amount)}</Text>
-              </View>
-            ))
+              );
+            })
           ) : (
             <View style={styles.emptyState}>
               <Ionicons name="receipt-outline" size={40} color={t.colors.medium} />
@@ -230,52 +394,31 @@ const DashboardScreen = ({ navigation }) => {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: t.colors.background },
   scroll: { padding: t.spacing.lg, paddingBottom: 30 },
-  offlineBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: t.colors.warning,
-    borderRadius: t.radius.card,
-    padding: t.spacing.md,
-    marginBottom: t.spacing.md,
-    gap: t.spacing.sm,
-  },
-  offlineText: {
-    fontSize: 13,
-    fontFamily: t.typography.bodySemiBold,
-    color: t.colors.white,
-  },
-  offlinePending: {
-    fontSize: 12,
-    fontFamily: t.typography.body,
-    color: t.colors.white,
-    opacity: 0.8,
-    marginLeft: 4,
-  },
-  syncBtn: {
-    backgroundColor: t.colors.white,
-    paddingHorizontal: t.spacing.md,
-    paddingVertical: 4,
-    borderRadius: t.radius.pill,
-    marginLeft: 'auto',
-  },
-  syncBtnText: {
-    fontSize: 12,
-    fontFamily: t.typography.bodySemiBold,
-    color: t.colors.warning,
-  },
-  heroCard: { backgroundColor: t.colors.surface, borderRadius: 24, borderWidth: 1, borderColor: t.colors.border, padding: 24, marginBottom: t.spacing.lg, ...t.shadows.xl },
-  heroLabel: { fontSize: 13, fontFamily: t.typography.bodyMedium, fontWeight: '500', color: t.colors.medium, marginBottom: 8 },
-  heroValue: { fontSize: 36, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.dark },
-  metricRow: { flexDirection: 'row', gap: t.spacing.md, marginTop: t.spacing.lg },
+  heroCard: { backgroundColor: t.colors.surface, borderRadius: 24, borderWidth: 1, borderColor: t.colors.border, padding: 22, marginBottom: t.spacing.md, ...t.shadows.xl },
+  heroLabel: { fontSize: 13, fontFamily: t.typography.bodyMedium, fontWeight: '500', color: t.colors.medium, marginBottom: 6 },
+  heroValue: { fontSize: 34, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.dark },
+  metricRow: { flexDirection: 'row', gap: t.spacing.md, marginTop: t.spacing.md, flexWrap: 'wrap' },
   metricChip: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 6, borderRadius: t.radius.pill },
   metricText: { fontSize: 13, fontFamily: t.typography.bodySemiBold, fontWeight: '600' },
-  statsGrid: { flexDirection: 'row', gap: t.spacing.md, marginBottom: t.spacing.lg },
+  utangBanner: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: t.colors.surface, borderRadius: 18, borderWidth: 1, borderColor: `${t.colors.secondary}55`, padding: t.spacing.lg, marginBottom: t.spacing.md, ...t.shadows.sm },
+  utangBannerLeft: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, marginRight: 8 },
+  utangIconBox: { width: 42, height: 42, borderRadius: 12, backgroundColor: t.colors.secondaryLight, justifyContent: 'center', alignItems: 'center' },
+  utangBannerTitle: { fontSize: 14, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.dark },
+  utangBannerSub: { fontSize: 11, fontFamily: t.typography.body, color: t.colors.medium, marginTop: 2 },
+  utangBannerAmount: { fontSize: 16, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.secondary },
+  walletCard: { backgroundColor: t.colors.surface, borderRadius: 18, borderWidth: 1, borderColor: t.colors.border, padding: t.spacing.lg, marginBottom: t.spacing.md, ...t.shadows.sm },
+  walletTitle: { fontSize: 12, fontFamily: t.typography.bodyBold, color: t.colors.medium, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 10 },
+  walletGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  walletPill: { flex: 1, minWidth: '46%', backgroundColor: t.colors.background, borderRadius: 12, paddingVertical: 8, paddingHorizontal: 10, borderWidth: 1, borderColor: t.colors.border },
+  walletMethod: { fontSize: 11, fontFamily: t.typography.bodySemiBold, color: t.colors.medium },
+  walletAmt: { fontSize: 14, fontFamily: t.typography.heading, fontWeight: '800', marginTop: 2 },
+  statsGrid: { flexDirection: 'row', gap: t.spacing.md, marginBottom: t.spacing.md },
   statCard: { flex: 1, backgroundColor: t.colors.surface, borderRadius: 20, borderWidth: 1, borderColor: t.colors.border, padding: t.spacing.lg, ...t.shadows.md },
-  statIcon: { width: 44, height: 44, borderRadius: 14, justifyContent: 'center', alignItems: 'center', marginBottom: t.spacing.md },
-  statLabel: { fontSize: 12, fontFamily: t.typography.bodyMedium, fontWeight: '500', color: t.colors.medium, marginBottom: 4 },
+  statIcon: { width: 42, height: 42, borderRadius: 13, justifyContent: 'center', alignItems: 'center', marginBottom: t.spacing.sm },
+  statLabel: { fontSize: 12, fontFamily: t.typography.bodyMedium, fontWeight: '500', color: t.colors.medium, marginBottom: 2 },
   statValue: { fontSize: 20, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.dark },
   statSub: { fontSize: 11, fontFamily: t.typography.body, color: t.colors.medium, marginTop: 2 },
-  sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: t.spacing.lg, marginTop: t.spacing.xl },
+  sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: t.spacing.md, marginTop: t.spacing.md },
   sectionTitle: { fontSize: 20, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.dark },
   viewAll: { fontSize: 14, fontFamily: t.typography.bodySemiBold, fontWeight: '600', color: t.colors.primary },
   txCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: t.colors.surface, borderRadius: 16, borderWidth: 1, borderColor: t.colors.border, padding: t.spacing.lg, marginBottom: t.spacing.sm, ...t.shadows.sm },

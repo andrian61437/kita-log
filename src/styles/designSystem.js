@@ -1,27 +1,38 @@
 import { Animated } from 'react-native';
 
-export const t = {
-  colors: {
-    primary: '#2563EB',
-    primaryDark: '#1D4ED8',
-    primaryLight: '#2563EB15',
-    secondary: '#F97316',
-    secondaryLight: '#F9731615',
-    tertiary: '#BC4800',
-    dark: '#0F172A',
-    medium: '#757681',
-    border: '#E2E8F0',
-    background: '#F8FAFC',
-    surface: '#FFFFFF',
-    success: '#10B981',
-    successLight: '#10B98115',
-    danger: '#EF4444',
-    dangerLight: '#EF444415',
-    warning: '#F59E0B',
-    warningLight: '#F59E0B15',
-    white: '#FFFFFF',
-    overlay: 'rgba(15,23,42,0.5)',
-  },
+const lightColors = {
+  primary: '#2563EB',
+  primaryDark: '#1D4ED8',
+  primaryLight: '#2563EB15',
+  secondary: '#F97316',
+  secondaryLight: '#F9731615',
+  tertiary: '#BC4800',
+  dark: '#0F172A',
+  medium: '#64748B',
+  border: '#E2E8F0',
+  background: '#F8FAFC',
+  surface: '#FFFFFF',
+  success: '#10B981',
+  successLight: '#10B98115',
+  danger: '#EF4444',
+  dangerLight: '#EF444415',
+  warning: '#F59E0B',
+  warningLight: '#F59E0B15',
+  white: '#FFFFFF',
+  overlay: 'rgba(15,23,42,0.5)',
+};
+
+const darkColors = {
+  ...lightColors,
+  dark: '#F8FAFC',
+  medium: '#94A3B8',
+  border: '#334155',
+  background: '#0F172A',
+  surface: '#1E293B',
+  overlay: 'rgba(0,0,0,0.7)',
+};
+
+const sharedTokens = {
   typography: {
     heading: 'SpaceGrotesk-Bold',
     body: 'Inter-Regular',
@@ -58,3 +69,12 @@ export const t = {
     spring: (anim, toValue = 1) => Animated.spring(anim, { toValue, damping: 15, stiffness: 150, useNativeDriver: true }),
   },
 };
+
+export function getTheme(darkMode = false) {
+  return {
+    colors: darkMode ? darkColors : lightColors,
+    ...sharedTokens,
+  };
+}
+
+export const t = getTheme(false);

@@ -1,6 +1,5 @@
-import React, { createContext, useState, useContext, useRef, useEffect } from 'react';
-import { View, Text, ActivityIndicator, StyleSheet, Modal, Platform } from 'react-native';
-import { createPortal } from 'react-dom';
+import React, { createContext, useState, useContext, useRef, useEffect, useCallback } from 'react';
+import { View, Text, ActivityIndicator, StyleSheet, Modal } from 'react-native';
 import { t } from '../styles/designSystem';
 
 const LoadingContext = createContext({
@@ -15,7 +14,7 @@ export const LoadingProvider = ({ children }) => {
   const [message, setMessage] = useState('Your request is being processed...');
   const startTimeRef = useRef(0);
   const hideTimerRef = useRef(null);
-  const minDisplayRef = useRef(2000);
+  const minDisplayMs = 300;
 
   useEffect(() => {
     return () => {
@@ -23,67 +22,56 @@ export const LoadingProvider = ({ children }) => {
     };
   }, []);
 
-  const showLoading = (msg = 'Your request is being processed...') => {
+  const showLoading = useCallback((msg = 'Your request is being processed...') => {
+    if (hideTimerRef.current) {
+      clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
     setMessage(msg);
     setVisible(true);
     startTimeRef.current = Date.now();
-  };
+  }, []);
 
-  const hideLoading = () => {
+  const hideLoading = useCallback(() => {
+    if (hideTimerRef.current) {
+      clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
     const elapsed = Date.now() - startTimeRef.current;
-    const remaining = minDisplayRef.current - elapsed;
+    const remaining = minDisplayMs - elapsed;
     if (remaining > 0) {
       hideTimerRef.current = setTimeout(() => {
         setVisible(false);
+        hideTimerRef.current = null;
       }, remaining);
     } else {
       setVisible(false);
     }
-  };
-
-  const renderOverlay = () => (
-    <View style={styles.overlay}>
-      <View style={styles.card}>
-        <ActivityIndicator size="large" color={t.colors.primary} />
-        <Text style={styles.text}>{message}</Text>
-      </View>
-    </View>
-  );
+  }, []);
 
   return (
     <LoadingContext.Provider value={{ showLoading, hideLoading }}>
       {children}
-      {visible &&
-        (Platform.OS === 'web'
-          ? createPortal(
-              <Modal visible transparent animationType="none">
-                {renderOverlay()}
-              </Modal>,
-              document.body
-            )
-          : (
-              <Modal visible transparent animationType="none">
-                {renderOverlay()}
-              </Modal>
-            )
-        )
-      }
+      {visible && (
+        <Modal visible transparent animationType="fade">
+          <View style={styles.overlay}>
+            <View style={styles.card}>
+              <ActivityIndicator size="large" color={t.colors.primary} />
+              <Text style={styles.text}>{message}</Text>
+            </View>
+          </View>
+        </Modal>
+      )}
     </LoadingContext.Provider>
   );
 };
 
 const styles = StyleSheet.create({
   overlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: '#F8FAFC',      // solid background, no transparency
+    flex: 1,
+    backgroundColor: 'rgba(248, 250, 252, 0.9)',
     justifyContent: 'center',
     alignItems: 'center',
-    zIndex: 99999,
-    elevation: 99999,
   },
   card: {
     backgroundColor: '#FFFFFF',
@@ -93,8 +81,8 @@ const styles = StyleSheet.create({
     maxWidth: '80%',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
+    shadowOpacity: 0.16,
+    shadowRadius: 10,
     elevation: 5,
   },
   text: {
@@ -102,5 +90,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: 'Inter-Medium',
     color: '#0F172A',
+    textAlign: 'center',
   },
 });

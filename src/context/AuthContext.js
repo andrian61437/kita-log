@@ -1,4 +1,4 @@
-import React, { createContext, useState, useEffect, useContext } from 'react';
+import React, { createContext, useState, useEffect, useContext, useCallback } from 'react';
 import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
@@ -6,35 +6,58 @@ import {
   signOut,
 } from 'firebase/auth';
 import {
-  doc, setDoc, getDoc, collection, query, where, getDocs, addDoc, deleteDoc,
+  doc,
+  setDoc,
+  getDoc,
+  updateDoc,
+  collection,
+  query,
+  where,
+  getDocs,
+  addDoc,
+  deleteDoc,
+  writeBatch,
 } from 'firebase/firestore';
-import { auth, db } from '../../firebase';
+import { httpsCallable } from 'firebase/functions';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { auth, authAPI, db } from '../../firebase';
 import { getSampleInventory, getSampleTransactions } from '../utils/sampleData';
+import { clearOfflineCacheAndQueue } from '../services/syncService';
+import { getAppFunctions } from '../services/geminiService';
 import { useLoading } from './LoadingContext';
 
 const AuthContext = createContext({});
 export const useAuth = () => useContext(AuthContext);
 
 const ACTIVE_BUSINESS_KEY = '@kita_log_active_business';
+const DEMO_UNLOCK_PREFIX = '@kita_log_spark_demo_unlocked_';
 
-const storage = {
-  getItem: (key) => localStorage.getItem(key),
-  setItem: (key, value) => localStorage.setItem(key, value),
-  removeItem: (key) => localStorage.removeItem(key),
+const DEFAULT_SETTINGS = {
+  currency_symbol: '₱',
+  date_format: 'MM/DD/YYYY',
+  notifications_enabled: false,
+  notification_token: null,
+  avatar_color: '#2563EB',
+  business_limit_unlocked: false,
 };
 
 const seedBusinessData = async (businessId, businessType) => {
   try {
     const inventoryItems = getSampleInventory(businessType);
     const transactions = getSampleTransactions(businessId);
+    const batch = writeBatch(db);
+    const nowIso = new Date().toISOString();
     for (const item of inventoryItems) {
-      await addDoc(collection(db, 'inventory'), { ...item, business_id: businessId, created_at: new Date().toISOString() });
+      const ref = doc(collection(db, 'inventory'));
+      batch.set(ref, { ...item, business_id: businessId, created_at: nowIso });
     }
     for (const tx of transactions) {
-      await addDoc(collection(db, 'transactions'), tx);
+      const ref = doc(collection(db, 'transactions'));
+      batch.set(ref, tx);
     }
+    await batch.commit();
   } catch (e) {
-    console.error('Seeding error (business still created):', e);
+    console.warn('Seeding error (business still created):', e);
   }
 };
 
@@ -43,79 +66,134 @@ export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [businesses, setBusinesses] = useState([]);
   const [activeBusinessId, setActiveBusinessId] = useState(null);
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [unlocked, setUnlocked] = useState(false);
   const [showAddBusinessModal, setShowAddBusinessModal] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [authReady, setAuthReady] = useState(false);
+  const [inventoryVersion, setInventoryVersion] = useState(0);
 
-  const fetchBusinesses = async (uid) => {
+  const bumpInventoryVersion = useCallback(() => {
+    setInventoryVersion((v) => v + 1);
+  }, []);
+
+  const fetchBusinesses = useCallback(async (uid) => {
     const q = query(collection(db, 'businesses'), where('owner_uid', '==', uid));
     const snap = await getDocs(q);
-    const bizList = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const bizList = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     setBusinesses(bizList);
     return bizList;
-  };
+  }, []);
 
-  const fetchUnlocked = async (uid) => {
-    const settingsDoc = await getDoc(doc(db, 'user_settings', uid));
-    if (settingsDoc.exists()) {
-      const isUnlocked = settingsDoc.data().business_limit_unlocked || false;
-      setUnlocked(isUnlocked);
-      return isUnlocked;
+  const fetchSettings = useCallback(async (uid) => {
+    try {
+      const settingsDoc = await getDoc(doc(db, 'user_settings', uid));
+      const localDemo = await AsyncStorage.getItem(DEMO_UNLOCK_PREFIX + uid).catch(() => null);
+      if (settingsDoc.exists()) {
+        const data = settingsDoc.data();
+        const isUnlocked = Boolean(data.business_limit_unlocked) || localDemo === 'true';
+        const merged = { ...DEFAULT_SETTINGS, ...data, business_limit_unlocked: isUnlocked };
+        setSettings(merged);
+        setUnlocked(isUnlocked);
+        return merged;
+      }
+      if (localDemo === 'true') {
+        const demoSettings = { ...DEFAULT_SETTINGS, business_limit_unlocked: true };
+        setSettings(demoSettings);
+        setUnlocked(true);
+        return demoSettings;
+      }
+    } catch (e) {
+      console.warn('Could not fetch user settings:', e?.message);
     }
-    return false;
-  };
+    setSettings(DEFAULT_SETTINGS);
+    setUnlocked(false);
+    return DEFAULT_SETTINGS;
+  }, []);
 
-  const loadActiveBusiness = async (uid) => {
-    const bizList = await fetchBusinesses(uid);
-    if (bizList.length === 0) {
-      setActiveBusinessId(null);
+  const loadActiveBusiness = useCallback(
+    async (uid) => {
+      const bizList = await fetchBusinesses(uid);
+      if (bizList.length === 0) {
+        setActiveBusinessId(null);
+        setShowAddBusinessModal(false);
+        return;
+      }
       setShowAddBusinessModal(false);
-      return;
-    }
-    setShowAddBusinessModal(false);
-    const storedId = storage.getItem(ACTIVE_BUSINESS_KEY);
-    const found = bizList.find(b => b.id === storedId);
-    const activeId = found ? found.id : bizList[0].id;
-    setActiveBusinessId(activeId);
-    if (!found) {
-      storage.setItem(ACTIVE_BUSINESS_KEY, activeId);
-    }
-  };
+      let storedId = null;
+      try {
+        storedId = await AsyncStorage.getItem(ACTIVE_BUSINESS_KEY);
+      } catch {}
+      const found = bizList.find((b) => b.id === storedId);
+      const activeId = found ? found.id : bizList[0].id;
+      setActiveBusinessId(activeId);
+      if (!found) {
+        await AsyncStorage.setItem(ACTIVE_BUSINESS_KEY, activeId).catch(() => {});
+      }
+    },
+    [fetchBusinesses]
+  );
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser) {
-        setUser({ uid: firebaseUser.uid, email: firebaseUser.email });
+        const baseUser = { uid: firebaseUser.uid, email: firebaseUser.email };
+        setUser(baseUser);
         try {
           const userDoc = await getDoc(doc(db, 'users', firebaseUser.uid));
           if (userDoc.exists()) {
-            setUser(prev => ({ ...prev, ...userDoc.data() }));
+            setUser({ ...baseUser, ...userDoc.data() });
           }
         } catch (e) {
-          console.warn('Could not fetch user doc');
+          console.warn('Could not fetch user doc:', e?.message);
         }
-        await loadActiveBusiness(firebaseUser.uid);
-        await fetchUnlocked(firebaseUser.uid);
+        await Promise.all([
+          loadActiveBusiness(firebaseUser.uid),
+          fetchSettings(firebaseUser.uid),
+        ]);
       } else {
         setUser(null);
         setBusinesses([]);
         setActiveBusinessId(null);
+        setSettings(DEFAULT_SETTINGS);
         setUnlocked(false);
         setShowAddBusinessModal(false);
       }
       setLoading(false);
-      setAuthReady(true);
     });
     return unsubscribe;
-  }, []);
+  }, [fetchSettings, loadActiveBusiness]);
 
   const register = async (email, password, username, companyName, businessType) => {
     showLoading('Creating your account...');
     try {
       const credential = await createUserWithEmailAndPassword(auth, email, password);
       const uid = credential.user.uid;
-      await setDoc(doc(db, 'users', uid), { username, email, created_at: new Date().toISOString() });
+      const nowIso = new Date().toISOString();
+      const trimmedCompany = (companyName || '').trim();
+      const userProfile = {
+        username,
+        email,
+        company_name: trimmedCompany,
+        created_at: nowIso,
+      };
+      await setDoc(doc(db, 'users', uid), userProfile);
+      setUser({ uid, ...userProfile });
+
+      // Create the user's initial business from registration form inputs
+      const initialBizName = trimmedCompany || `${username}'s Business`;
+      const initialBizType = businessType || 'Sari-sari Store';
+      const bizDoc = await addDoc(collection(db, 'businesses'), {
+        business_name: initialBizName,
+        business_type: initialBizType,
+        owner_uid: uid,
+        currency_symbol: DEFAULT_SETTINGS.currency_symbol,
+        date_format: DEFAULT_SETTINGS.date_format,
+        created_at: nowIso,
+      });
+      await seedBusinessData(bizDoc.id, initialBizType);
+      await fetchBusinesses(uid);
+      setActiveBusinessId(bizDoc.id);
+      await AsyncStorage.setItem(ACTIVE_BUSINESS_KEY, bizDoc.id).catch(() => {});
       setShowAddBusinessModal(false);
     } catch (e) {
       console.error('Register error:', e);
@@ -125,9 +203,10 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const login = async (email, password) => {
+  const login = async (email, password, remember = true) => {
     showLoading('Signing you in...');
     try {
+      await authAPI.setWebRememberMe(remember);
       await signInWithEmailAndPassword(auth, email, password);
     } catch (e) {
       console.error('Login error:', e);
@@ -140,19 +219,62 @@ export const AuthProvider = ({ children }) => {
   const logout = async () => {
     showLoading('Logging out...');
     try {
+      await clearOfflineCacheAndQueue();
+      await AsyncStorage.removeItem(ACTIVE_BUSINESS_KEY).catch(() => {});
       await signOut(auth);
-      storage.removeItem(ACTIVE_BUSINESS_KEY);
-      // Clear state immediately to ensure UI switches
       setUser(null);
       setBusinesses([]);
       setActiveBusinessId(null);
+      setSettings(DEFAULT_SETTINGS);
       setUnlocked(false);
       setShowAddBusinessModal(false);
-      setAuthReady(true);
     } catch (e) {
       console.error('Logout error:', e);
     } finally {
       hideLoading();
+    }
+  };
+
+  const updateUserProfile = async ({ username, company_name }) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Not authenticated');
+    const payload = {
+      username: username.trim(),
+      company_name: (company_name || '').trim(),
+      updated_at: new Date().toISOString(),
+    };
+    await updateDoc(doc(db, 'users', currentUser.uid), payload);
+    setUser((prev) => ({ ...(prev || {}), ...payload }));
+  };
+
+  const updateSettings = async (partial) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Not authenticated');
+    // Strip privileged fields from client-side settings updates
+    const { business_limit_unlocked, ...safePartial } = partial || {};
+    const payload = {
+      ...safePartial,
+      updated_at: new Date().toISOString(),
+    };
+    await setDoc(doc(db, 'user_settings', currentUser.uid), payload, { merge: true });
+    setSettings((prev) => ({ ...prev, ...safePartial }));
+
+    // Sync currency_symbol & date_format onto the active business if applicable
+    if (
+      activeBusinessId &&
+      (safePartial.currency_symbol !== undefined || safePartial.date_format !== undefined)
+    ) {
+      const bizUpdates = { updated_at: payload.updated_at };
+      if (safePartial.currency_symbol !== undefined) {
+        bizUpdates.currency_symbol = safePartial.currency_symbol;
+      }
+      if (safePartial.date_format !== undefined) {
+        bizUpdates.date_format = safePartial.date_format;
+      }
+      await updateDoc(doc(db, 'businesses', activeBusinessId), bizUpdates).catch(() => {});
+      setBusinesses((prev) =>
+        prev.map((b) => (b.id === activeBusinessId ? { ...b, ...bizUpdates } : b))
+      );
     }
   };
 
@@ -162,7 +284,8 @@ export const AuthProvider = ({ children }) => {
     const uid = currentUser.uid;
     showLoading('Creating your new business...');
     try {
-      const isUnlocked = await fetchUnlocked(uid);
+      const currentSettings = await fetchSettings(uid);
+      const isUnlocked = Boolean(currentSettings.business_limit_unlocked);
       const currentBizList = await fetchBusinesses(uid);
       if (!isUnlocked && currentBizList.length >= 2) {
         return { error: 'limit_reached' };
@@ -172,8 +295,8 @@ export const AuthProvider = ({ children }) => {
         business_name: businessName,
         business_type: businessType,
         owner_uid: uid,
-        currency_symbol: '₱',
-        date_format: 'MM/DD/YYYY',
+        currency_symbol: currentSettings.currency_symbol || '₱',
+        date_format: currentSettings.date_format || 'MM/DD/YYYY',
         created_at: new Date().toISOString(),
       };
       const docRef = await addDoc(collection(db, 'businesses'), newBiz);
@@ -182,7 +305,7 @@ export const AuthProvider = ({ children }) => {
 
       await fetchBusinesses(uid);
       setActiveBusinessId(businessId);
-      storage.setItem(ACTIVE_BUSINESS_KEY, businessId);
+      await AsyncStorage.setItem(ACTIVE_BUSINESS_KEY, businessId).catch(() => {});
       setShowAddBusinessModal(false);
       return { success: true, businessId };
     } catch (e) {
@@ -199,24 +322,39 @@ export const AuthProvider = ({ children }) => {
     const uid = currentUser.uid;
     showLoading('Deleting business...');
     try {
-      await deleteDoc(doc(db, 'businesses', businessId));
+      let deletedViaFunction = false;
+      try {
+        const fn = httpsCallable(getAppFunctions(), 'deleteBusinessCascade');
+        await fn({ businessId });
+        deletedViaFunction = true;
+      } catch {
+        // Fallback when Cloud Functions are not deployed: delete child documents FIRST
+        // while businesses/{businessId} still exists so security rule ownership checks pass.
+      }
 
-      const collectionsToDelete = ['inventory', 'transactions', 'budgets', 'recurring_transactions'];
-      for (const col of collectionsToDelete) {
-        const q = query(collection(db, col), where('business_id', '==', businessId));
-        const snap = await getDocs(q);
-        await Promise.all(snap.docs.map(d => deleteDoc(doc(db, col, d.id))));
+      if (!deletedViaFunction) {
+        const collectionsToDelete = ['inventory', 'transactions', 'budgets', 'recurring_transactions'];
+        for (const col of collectionsToDelete) {
+          const q = query(collection(db, col), where('business_id', '==', businessId));
+          const snap = await getDocs(q);
+          for (let i = 0; i < snap.docs.length; i += 450) {
+            const batch = writeBatch(db);
+            snap.docs.slice(i, i + 450).forEach((d) => batch.delete(d.ref));
+            await batch.commit();
+          }
+        }
+        await deleteDoc(doc(db, 'businesses', businessId));
       }
 
       const updatedBiz = await fetchBusinesses(uid);
       if (updatedBiz.length === 0) {
         setActiveBusinessId(null);
-        storage.removeItem(ACTIVE_BUSINESS_KEY);
+        await AsyncStorage.removeItem(ACTIVE_BUSINESS_KEY).catch(() => {});
         setShowAddBusinessModal(false);
       } else if (activeBusinessId === businessId) {
         const newActiveId = updatedBiz[0].id;
         setActiveBusinessId(newActiveId);
-        storage.setItem(ACTIVE_BUSINESS_KEY, newActiveId);
+        await AsyncStorage.setItem(ACTIVE_BUSINESS_KEY, newActiveId).catch(() => {});
       }
     } catch (e) {
       console.error('Delete business error:', e);
@@ -225,14 +363,20 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const unlockUnlimited = async () => {
+  const unlockUnlimited = async (paymentReference = null) => {
     const currentUser = auth.currentUser;
     if (!currentUser) return;
-    showLoading('Processing payment...');
+    showLoading('Verifying subscription...');
     try {
-      await setDoc(doc(db, 'user_settings', currentUser.uid), { business_limit_unlocked: true }, { merge: true });
+      try {
+        const fn = httpsCallable(getAppFunctions(), 'updateSubscriptionPlan');
+        await fn({ action: 'unlock', paymentReference });
+      } catch {
+        // Spark Plan Demo fallback when Cloud Functions are not deployed
+        await AsyncStorage.setItem(DEMO_UNLOCK_PREFIX + currentUser.uid, 'true');
+      }
       setUnlocked(true);
-      await new Promise(resolve => setTimeout(resolve, 2000));
+      setSettings((prev) => ({ ...prev, business_limit_unlocked: true }));
     } finally {
       hideLoading();
     }
@@ -243,9 +387,14 @@ export const AuthProvider = ({ children }) => {
     if (!currentUser) return;
     showLoading('Cancelling plan...');
     try {
-      await setDoc(doc(db, 'user_settings', currentUser.uid), { business_limit_unlocked: false }, { merge: true });
+      try {
+        const fn = httpsCallable(getAppFunctions(), 'updateSubscriptionPlan');
+        await fn({ action: 'cancel' });
+      } catch {
+        await AsyncStorage.removeItem(DEMO_UNLOCK_PREFIX + currentUser.uid);
+      }
       setUnlocked(false);
-      await new Promise(resolve => setTimeout(resolve, 2000));
+      setSettings((prev) => ({ ...prev, business_limit_unlocked: false }));
     } finally {
       hideLoading();
     }
@@ -256,19 +405,27 @@ export const AuthProvider = ({ children }) => {
 
   const switchBusiness = async (businessId) => {
     setActiveBusinessId(businessId);
-    storage.setItem(ACTIVE_BUSINESS_KEY, businessId);
+    await AsyncStorage.setItem(ACTIVE_BUSINESS_KEY, businessId).catch(() => {});
   };
+
+  const activeBusiness = businesses.find((b) => b.id === activeBusinessId) || null;
 
   const value = {
     user,
     businesses,
+    activeBusiness,
     activeBusinessId,
+    settings,
     unlocked,
     showAddBusinessModal,
     loading,
+    inventoryVersion,
+    bumpInventoryVersion,
     register,
     login,
     logout,
+    updateUserProfile,
+    updateSettings,
     addBusiness,
     deleteBusiness,
     unlockUnlimited,

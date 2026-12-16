@@ -1,22 +1,32 @@
 import React, { useState, useCallback, useEffect } from 'react';
-import { View, Text, FlatList, TouchableOpacity, StyleSheet, StatusBar, ActivityIndicator, RefreshControl, Platform } from 'react-native';
+import {
+  View, Text, FlatList, TouchableOpacity, StyleSheet, StatusBar,
+  ActivityIndicator, RefreshControl,
+} from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
+import { doc, writeBatch } from 'firebase/firestore';
+import { db } from '../../firebase';
 import { useAuth } from '../context/AuthContext';
-import { getDocuments, deleteDocument, updateDocument } from '../services/firestoreService';
+import { getDocuments, deleteDocument } from '../services/firestoreService';
 import { t } from '../styles/designSystem';
 import Toast from '../components/Toast';
 import ReceiptModal from '../components/ReceiptModal';
 import Modal from '../components/Modal';
 import { useFormat } from '../utils/format';
+import { getLocalDateString } from '../utils/dateUtils';
+import { getSaleCollectionBreakdown } from '../utils/analyticsUtils';
 
-const FILTERS = ['All', 'Income', 'Expense'];
+const FILTERS = ['All', 'Income', 'Expense', 'Utang'];
+const PAGE_STEP = 50;
 
 const TransactionsScreen = ({ refreshKey }) => {
-  const { user, activeBusinessId } = useAuth();
+  const { user, activeBusiness, activeBusinessId, bumpInventoryVersion } = useAuth();
   const { formatCurrency, formatDate } = useFormat();
   const [transactions, setTransactions] = useState([]);
   const [filter, setFilter] = useState('All');
+  const [pageLimit, setPageLimit] = useState(PAGE_STEP);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [toast, setToast] = useState({ visible: false, message: '', type: 'success' });
@@ -25,53 +35,97 @@ const TransactionsScreen = ({ refreshKey }) => {
 
   const showToast = (msg, type = 'success') => setToast({ visible: true, message: msg, type });
 
-  const fetch = useCallback(async (isRefresh = false) => {
+  const fetchTransactions = useCallback(async (isRefresh = false) => {
     if (!user || !activeBusinessId) return;
-    if (isRefresh) setRefreshing(true); else setLoading(true);
-    const docs = await getDocuments('transactions', [{ field: 'business_id', operator: '==', value: activeBusinessId }]);
-    let filtered = docs.sort((a, b) => b.date?.localeCompare(a.date) || b.time?.localeCompare(a.time));
-    if (filter === 'Income') filtered = filtered.filter(x => x.type === 'sale');
-    else if (filter === 'Expense') filtered = filtered.filter(x => x.type === 'expense');
-    setTransactions(filtered);
-    if (isRefresh) setRefreshing(false); else setLoading(false);
-  }, [user, activeBusinessId, filter]);
+    if (isRefresh) setRefreshing(true);
+    else setLoading(true);
 
-  useFocusEffect(useCallback(() => { fetch(); }, [fetch]));
+    try {
+      const filters = [{ field: 'business_id', operator: '==', value: activeBusinessId }];
+      if (filter === 'Income' || filter === 'Utang') {
+        filters.push({ field: 'type', operator: '==', value: 'sale' });
+      } else if (filter === 'Expense') {
+        filters.push({ field: 'type', operator: '==', value: 'expense' });
+      }
+
+      const docs = await getDocuments('transactions', filters, {
+        orderByField: 'date',
+        orderDirection: 'desc',
+        limit: pageLimit,
+      });
+
+      const filteredDocs =
+        filter === 'Utang'
+          ? docs.filter((tx) => getSaleCollectionBreakdown(tx).balanceDue > 0)
+          : docs;
+
+      const sorted = [...filteredDocs].sort(
+        (a, b) => (b.date || '').localeCompare(a.date || '') || (b.time || '').localeCompare(a.time || '')
+      );
+      setTransactions(sorted);
+      setHasMore(docs.length >= pageLimit);
+    } finally {
+      if (isRefresh) setRefreshing(false);
+      else setLoading(false);
+    }
+  }, [user, activeBusinessId, filter, pageLimit]);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchTransactions();
+    }, [fetchTransactions])
+  );
 
   useEffect(() => {
     if (refreshKey > 0) {
-      fetch();
+      fetchTransactions();
     }
-  }, [refreshKey]);
+  }, [refreshKey, fetchTransactions]);
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
     try {
-      if (deleteTarget.type === 'sale' && deleteTarget.items?.length > 0) {
+      if (deleteTarget.type === 'sale' && Array.isArray(deleteTarget.items) && deleteTarget.items.length > 0) {
+        // Single inventory read outside loop + atomic batch stock restore & transaction delete
+        const inventoryItems = await getDocuments('inventory', [
+          { field: 'business_id', operator: '==', value: activeBusinessId },
+        ]);
+        const invMap = new Map(inventoryItems.map((i) => [i.id, i]));
+        const batch = writeBatch(db);
+        const nowIso = new Date().toISOString();
+
         for (const item of deleteTarget.items) {
-          const inventoryItems = await getDocuments('inventory', [{ field: 'business_id', operator: '==', value: activeBusinessId }]);
-          const invItem = inventoryItems.find(i => i.id === item.item_id);
+          const invItem = invMap.get(item.item_id);
           if (invItem) {
-            const newStock = invItem.current_stock + item.quantity;
-            await updateDocument('inventory', invItem.id, { current_stock: newStock });
+            const newStock = Math.max(0, (Number(invItem.current_stock) || 0) + (Number(item.quantity) || 0));
+            batch.update(doc(db, 'inventory', invItem.id), {
+              current_stock: newStock,
+              updated_at: nowIso,
+            });
           }
         }
+        batch.delete(doc(db, 'transactions', deleteTarget.id));
+        await batch.commit();
+        bumpInventoryVersion?.();
+      } else {
+        await deleteDocument('transactions', deleteTarget.id);
       }
-      await deleteDocument('transactions', deleteTarget.id);
+
       setDeleteTarget(null);
-      showToast('Transaction deleted, stock restored', 'success');
-      fetch();
-    } catch {
+      showToast('Transaction deleted', 'success');
+      fetchTransactions();
+    } catch (e) {
+      console.error('Delete transaction error:', e);
       showToast('Failed to delete transaction', 'error');
     }
   };
 
   const groupByDate = (txs) => {
     const groups = {};
-    const today = new Date().toISOString().split('T')[0];
-    const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0];
-    txs.forEach(tx => {
-      let label = tx.date;
+    const today = getLocalDateString(new Date());
+    const yesterday = getLocalDateString(new Date(Date.now() - 86400000));
+    txs.forEach((tx) => {
+      let label = tx.date || 'Unknown Date';
       if (tx.date === today) label = 'TODAY';
       else if (tx.date === yesterday) label = 'YESTERDAY';
       if (!groups[label]) groups[label] = [];
@@ -81,11 +135,19 @@ const TransactionsScreen = ({ refreshKey }) => {
   };
 
   const grouped = groupByDate(transactions);
-  const totalIncome = transactions.filter(x => x.type === 'sale').reduce((s, x) => s + x.amount, 0);
-  const totalExpenses = transactions.filter(x => x.type === 'expense').reduce((s, x) => s + x.amount, 0);
+  const totalIncome = transactions
+    .filter((x) => x.type === 'sale')
+    .reduce((s, x) => s + (Number(x.amount) || 0), 0);
+  const totalExpenses = transactions
+    .filter((x) => x.type === 'expense')
+    .reduce((s, x) => s + (Number(x.amount) || 0), 0);
 
-  if (loading) {
-    return <View style={styles.loadingContainer}><ActivityIndicator size="large" color={t.colors.primary} /></View>;
+  if (loading && transactions.length === 0) {
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color={t.colors.primary} />
+      </View>
+    );
   }
 
   return (
@@ -94,16 +156,28 @@ const TransactionsScreen = ({ refreshKey }) => {
       <View style={styles.summaryRow}>
         <View style={[styles.summaryChip, { backgroundColor: t.colors.successLight }]}>
           <Ionicons name="arrow-up" size={14} color={t.colors.success} />
-          <Text style={[styles.summaryText, { color: t.colors.success }]}>+{formatCurrency(totalIncome)}</Text>
+          <Text style={[styles.summaryText, { color: t.colors.success }]}>
+            +{formatCurrency(totalIncome)}
+          </Text>
         </View>
         <View style={[styles.summaryChip, { backgroundColor: t.colors.dangerLight }]}>
           <Ionicons name="arrow-down" size={14} color={t.colors.danger} />
-          <Text style={[styles.summaryText, { color: t.colors.danger }]}>-{formatCurrency(totalExpenses)}</Text>
+          <Text style={[styles.summaryText, { color: t.colors.danger }]}>
+            -{formatCurrency(totalExpenses)}
+          </Text>
         </View>
       </View>
       <View style={styles.filterRow}>
-        {FILTERS.map(f => (
-          <TouchableOpacity key={f} style={[styles.filterChip, filter === f && styles.filterChipActive]} onPress={() => setFilter(f)} activeOpacity={0.7}>
+        {FILTERS.map((f) => (
+          <TouchableOpacity
+            key={f}
+            style={[styles.filterChip, filter === f && styles.filterChipActive]}
+            onPress={() => {
+              setFilter(f);
+              setPageLimit(PAGE_STEP);
+            }}
+            activeOpacity={0.7}
+          >
             <Text style={[styles.filterText, filter === f && styles.filterTextActive]}>{f}</Text>
           </TouchableOpacity>
         ))}
@@ -111,29 +185,60 @@ const TransactionsScreen = ({ refreshKey }) => {
       <FlatList
         data={grouped}
         keyExtractor={([date]) => date}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => fetch(true)} />}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={() => fetchTransactions(true)} />
+        }
         renderItem={({ item: [date, items] }) => (
           <View style={styles.section}>
             <Text style={styles.dateHeader}>{date}</Text>
-            {items.map(tx => (
+            {items.map((tx) => (
               <TouchableOpacity
                 key={tx.id}
                 style={styles.txCard}
                 onPress={() => setSelectedTransaction(tx)}
                 activeOpacity={0.8}
               >
-                <View style={[styles.txIcon, { backgroundColor: tx.type === 'sale' ? t.colors.successLight : t.colors.dangerLight }]}>
-                  <Ionicons name={tx.type === 'sale' ? 'arrow-up-circle' : 'arrow-down-circle'} size={20} color={tx.type === 'sale' ? t.colors.success : t.colors.danger} />
+                <View
+                  style={[
+                    styles.txIcon,
+                    {
+                      backgroundColor:
+                        tx.type === 'sale' ? t.colors.successLight : t.colors.dangerLight,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name={tx.type === 'sale' ? 'arrow-up-circle' : 'arrow-down-circle'}
+                    size={20}
+                    color={tx.type === 'sale' ? t.colors.success : t.colors.danger}
+                  />
                 </View>
                 <View style={styles.txInfo}>
                   <Text style={styles.txName} numberOfLines={1}>
-                    {tx.items && tx.items.length > 0 ? tx.items.map(i => `${i.name} x${i.quantity}`).join(', ') : tx.description}
+                    {tx.items && tx.items.length > 0
+                      ? tx.items.map((i) => `${i.name} x${i.quantity}`).join(', ')
+                      : tx.description}
                   </Text>
-                  <Text style={styles.txMeta}>{formatDate(tx.date)} • {tx.time}</Text>
+                  <Text style={styles.txMeta}>
+                    {formatDate(tx.date)} • {tx.time} • {tx.payment_method || 'Cash'}
+                    {tx.category_id ? ` • ${tx.category_id}` : ''}
+                    {tx.customer_name ? ` • ${tx.customer_name}` : ''}
+                  </Text>
+                  {tx.type === 'sale' && getSaleCollectionBreakdown(tx).balanceDue > 0 && (
+                    <Text style={{ fontSize: 11, fontFamily: t.typography.bodyBold, color: t.colors.secondary, marginTop: 2 }}>
+                      UTANG DUE: {formatCurrency(getSaleCollectionBreakdown(tx).balanceDue)}
+                    </Text>
+                  )}
                 </View>
                 <View style={styles.txRight}>
-                  <Text style={[styles.txAmount, { color: tx.type === 'sale' ? t.colors.success : t.colors.danger }]}>
-                    {tx.type === 'sale' ? '+' : '-'}{formatCurrency(tx.amount)}
+                  <Text
+                    style={[
+                      styles.txAmount,
+                      { color: tx.type === 'sale' ? t.colors.success : t.colors.danger },
+                    ]}
+                  >
+                    {tx.type === 'sale' ? '+' : '-'}
+                    {formatCurrency(tx.amount)}
                   </Text>
                   <TouchableOpacity onPress={() => setDeleteTarget(tx)} style={styles.deleteBtn}>
                     <Ionicons name="trash-outline" size={16} color={t.colors.medium} />
@@ -144,6 +249,16 @@ const TransactionsScreen = ({ refreshKey }) => {
           </View>
         )}
         contentContainerStyle={styles.list}
+        ListFooterComponent={
+          hasMore ? (
+            <TouchableOpacity
+              style={styles.loadMoreBtn}
+              onPress={() => setPageLimit((prev) => prev + PAGE_STEP)}
+            >
+              <Text style={styles.loadMoreText}>Load More Transactions</Text>
+            </TouchableOpacity>
+          ) : null
+        }
         ListEmptyComponent={
           <View style={styles.emptyState}>
             <Ionicons name="receipt-outline" size={48} color={t.colors.medium} />
@@ -157,6 +272,7 @@ const TransactionsScreen = ({ refreshKey }) => {
         visible={!!selectedTransaction}
         onClose={() => setSelectedTransaction(null)}
         receiptData={selectedTransaction}
+        businessInfo={activeBusiness}
       />
 
       <Modal
@@ -194,7 +310,12 @@ const TransactionsScreen = ({ refreshKey }) => {
         )}
       </Modal>
 
-      <Toast message={toast.message} visible={toast.visible} type={toast.type} onHide={() => setToast({ ...toast, visible: false })} />
+      <Toast
+        message={toast.message}
+        visible={toast.visible}
+        type={toast.type}
+        onHide={() => setToast({ ...toast, visible: false })}
+      />
     </View>
   );
 };
@@ -221,6 +342,8 @@ const styles = StyleSheet.create({
   txRight: { alignItems: 'flex-end' },
   txAmount: { fontSize: 15, fontFamily: t.typography.heading, fontWeight: '800', marginBottom: 4 },
   deleteBtn: { padding: 4 },
+  loadMoreBtn: { backgroundColor: t.colors.surface, borderWidth: 1, borderColor: t.colors.border, borderRadius: t.radius.button, paddingVertical: 12, alignItems: 'center', marginTop: 4 },
+  loadMoreText: { fontSize: 14, fontFamily: t.typography.bodySemiBold, color: t.colors.primary },
   emptyState: { alignItems: 'center', paddingVertical: 60 },
   emptyText: { fontSize: 16, fontFamily: t.typography.bodySemiBold, fontWeight: '600', color: t.colors.dark, marginTop: t.spacing.lg },
   emptySub: { fontSize: 13, fontFamily: t.typography.body, color: t.colors.medium, marginTop: t.spacing.xs },

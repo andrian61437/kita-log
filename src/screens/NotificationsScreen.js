@@ -1,33 +1,150 @@
-import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, StatusBar, ScrollView } from 'react-native';
+import React, { useState, useCallback } from 'react';
+import {
+  View, Text, TouchableOpacity, StyleSheet, StatusBar, FlatList,
+  ActivityIndicator, RefreshControl,
+} from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
+import { useAuth } from '../context/AuthContext';
+import { getDocuments, updateDocument } from '../services/firestoreService';
 import { t } from '../styles/designSystem';
 import FadeInView from '../components/FadeInView';
+import { useFormat } from '../utils/format';
 
-const NotificationsScreen = ({ onClose }) => {
-  const alerts = [
-    { id: '1', icon: 'alert-circle-outline', color: t.colors.danger, title: 'Budget limit reached', desc: 'Marketing budget exceeded', time: '2h ago' },
-    { id: '2', icon: 'cash-outline', color: t.colors.success, title: 'Payment received', desc: '$1,200 from invoice', time: '5h ago' },
-    { id: '3', icon: 'document-text-outline', color: t.colors.primary, title: 'Report available', desc: 'Weekly summary ready', time: 'Yesterday' },
-  ];
+const NotificationsScreen = ({ onClose, navigation }) => {
+  const { user, activeBusinessId } = useAuth();
+  const { formatRelativeTime } = useFormat();
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleClose = () => {
+    if (onClose) onClose();
+    else navigation?.goBack?.();
+  };
+
+  const loadNotifications = useCallback(async (isRefresh = false) => {
+    if (!user) return;
+    if (isRefresh) setRefreshing(true);
+    else setLoading(true);
+
+    try {
+      const [notifDocs, invDocs] = await Promise.all([
+        getDocuments(
+          'notifications',
+          [{ field: 'user_id', operator: '==', value: user.uid }],
+          { orderByField: 'created_at', orderDirection: 'desc', limit: 50 }
+        ),
+        activeBusinessId
+          ? getDocuments('inventory', [
+              { field: 'business_id', operator: '==', value: activeBusinessId },
+            ])
+          : Promise.resolve([]),
+      ]);
+
+      const lowStockAlerts = invDocs
+        .filter((d) => Number(d.current_stock) <= Number(d.low_stock_threshold))
+        .map((d) => ({
+          id: `stock_${d.id}`,
+          isLiveStock: true,
+          read: false,
+          icon: 'cube-outline',
+          color: Number(d.current_stock) <= 0 ? t.colors.danger : t.colors.warning,
+          title: Number(d.current_stock) <= 0 ? 'Out of Stock' : 'Low Stock Warning',
+          desc: `${d.item_name} (${d.current_stock} ${d.unit} remaining)`,
+          time: 'Active now',
+        }));
+
+      const savedAlerts = notifDocs.map((n) => ({
+        id: n.id,
+        isLiveStock: false,
+        read: Boolean(n.read),
+        icon:
+          n.type === 'low_stock'
+            ? 'alert-circle-outline'
+            : n.type === 'subscription'
+            ? 'rocket-outline'
+            : 'notifications-outline',
+        color:
+          n.type === 'low_stock'
+            ? t.colors.warning
+            : n.type === 'subscription'
+            ? t.colors.success
+            : t.colors.primary,
+        title: n.title || 'Notification',
+        desc: n.body || '',
+        time: formatRelativeTime(n.created_at),
+      }));
+
+      setItems([...lowStockAlerts, ...savedAlerts]);
+    } finally {
+      if (isRefresh) setRefreshing(false);
+      else setLoading(false);
+    }
+  }, [user, activeBusinessId, formatRelativeTime]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadNotifications();
+    }, [loadNotifications])
+  );
+
+  const handleMarkAllRead = async () => {
+    const unread = items.filter((item) => !item.isLiveStock && !item.read);
+    if (unread.length === 0) return;
+    const nowIso = new Date().toISOString();
+    await Promise.all(
+      unread.map((item) =>
+        updateDocument('notifications', item.id, { read: true, updated_at: nowIso }).catch(() => {})
+      )
+    );
+    setItems((prev) => prev.map((i) => (i.isLiveStock ? i : { ...i, read: true })));
+  };
 
   return (
     <FadeInView style={styles.container}>
       <StatusBar barStyle="dark-content" backgroundColor={t.colors.surface} />
       <View style={styles.header}>
-        <TouchableOpacity onPress={onClose} style={styles.backBtn}><Ionicons name="arrow-back" size={24} color={t.colors.dark} /></TouchableOpacity>
+        <TouchableOpacity onPress={handleClose} style={styles.backBtn}>
+          <Ionicons name="arrow-back" size={24} color={t.colors.dark} />
+        </TouchableOpacity>
         <Text style={styles.title}>Notifications</Text>
-        <TouchableOpacity><Text style={styles.markRead}>Mark all</Text></TouchableOpacity>
+        <TouchableOpacity onPress={handleMarkAllRead}>
+          <Text style={styles.markRead}>Mark read</Text>
+        </TouchableOpacity>
       </View>
-      <ScrollView contentContainerStyle={styles.list}>
-        {alerts.map(alert => (
-          <View key={alert.id} style={styles.card}>
-            <View style={[styles.iconBox, { backgroundColor: alert.color + '12' }]}><Ionicons name={alert.icon} size={22} color={alert.color} /></View>
-            <View style={styles.info}><Text style={styles.cardTitle}>{alert.title}</Text><Text style={styles.cardDesc}>{alert.desc}</Text><Text style={styles.cardTime}>{alert.time}</Text></View>
-            <Ionicons name="chevron-forward" size={18} color={t.colors.medium} />
-          </View>
-        ))}
-      </ScrollView>
+
+      {loading ? (
+        <ActivityIndicator size="large" color={t.colors.primary} style={{ marginTop: 40 }} />
+      ) : (
+        <FlatList
+          data={items}
+          keyExtractor={(item) => item.id}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={() => loadNotifications(true)} />
+          }
+          contentContainerStyle={styles.list}
+          renderItem={({ item }) => (
+            <View style={[styles.card, !item.read && styles.unreadCard]}>
+              <View style={[styles.iconBox, { backgroundColor: `${item.color}18` }]}>
+                <Ionicons name={item.icon} size={22} color={item.color} />
+              </View>
+              <View style={styles.info}>
+                <Text style={styles.cardTitle}>{item.title}</Text>
+                <Text style={styles.cardDesc}>{item.desc}</Text>
+                <Text style={styles.cardTime}>{item.time}</Text>
+              </View>
+              {!item.read && <View style={styles.unreadDot} />}
+            </View>
+          )}
+          ListEmptyComponent={
+            <View style={styles.emptyState}>
+              <Ionicons name="checkmark-done-circle-outline" size={48} color={t.colors.success} />
+              <Text style={styles.emptyText}>You're all caught up!</Text>
+            </View>
+          }
+        />
+      )}
     </FadeInView>
   );
 };
@@ -38,13 +155,17 @@ const styles = StyleSheet.create({
   backBtn: { width: 44, height: 44, justifyContent: 'center', alignItems: 'flex-start' },
   title: { fontSize: 18, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.dark },
   markRead: { fontSize: 13, fontFamily: t.typography.bodySemiBold, color: t.colors.primary },
-  list: { padding: t.spacing.lg },
+  list: { padding: t.spacing.lg, paddingBottom: 30 },
   card: { flexDirection: 'row', alignItems: 'center', backgroundColor: t.colors.surface, borderRadius: 16, borderWidth: 1, borderColor: t.colors.border, padding: t.spacing.lg, marginBottom: t.spacing.md, ...t.shadows.sm },
+  unreadCard: { borderColor: `${t.colors.primary}50` },
   iconBox: { width: 44, height: 44, borderRadius: 12, justifyContent: 'center', alignItems: 'center', marginRight: t.spacing.lg },
   info: { flex: 1 },
   cardTitle: { fontSize: 15, fontFamily: t.typography.bodySemiBold, fontWeight: '600', color: t.colors.dark },
   cardDesc: { fontSize: 13, fontFamily: t.typography.body, color: t.colors.medium, marginTop: 2 },
   cardTime: { fontSize: 11, fontFamily: t.typography.body, color: t.colors.medium, marginTop: 4 },
+  unreadDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: t.colors.primary, marginLeft: 8 },
+  emptyState: { alignItems: 'center', paddingVertical: 60 },
+  emptyText: { fontSize: 15, fontFamily: t.typography.bodyMedium, color: t.colors.medium, marginTop: 12 },
 });
 
 export default NotificationsScreen;

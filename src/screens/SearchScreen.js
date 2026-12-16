@@ -1,51 +1,96 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TextInput, FlatList, TouchableOpacity, StyleSheet, StatusBar, ActivityIndicator } from 'react-native';
+import {
+  View, Text, TextInput, FlatList, TouchableOpacity, StyleSheet,
+  StatusBar, ActivityIndicator,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { collection, query, where, getDocs } from 'firebase/firestore';
-import { db } from '../../firebase';
 import { useAuth } from '../context/AuthContext';
+import { getDocuments } from '../services/firestoreService';
 import { t } from '../styles/designSystem';
+import { useFormat } from '../utils/format';
 
 const TABS = ['Transactions', 'Inventory'];
 
-const SearchScreen = ({ onClose }) => {
-  const { user } = useAuth();
+const SearchScreen = ({ onClose, navigation }) => {
+  const { user, activeBusinessId } = useAuth();
+  const { formatCurrency, formatDate } = useFormat();
   const [search, setSearch] = useState('');
   const [activeTab, setActiveTab] = useState('Transactions');
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
 
+  const handleClose = () => {
+    if (onClose) onClose();
+    else navigation?.goBack?.();
+  };
+
   useEffect(() => {
-    if (!user || search.length < 2) { setResults([]); return; }
-    const fetch = async () => {
+    if (!user || !activeBusinessId || search.trim().length < 2) {
+      setResults([]);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
       setLoading(true);
-      const term = search.toLowerCase();
-      if (activeTab === 'Transactions') {
-        const q = query(collection(db, 'transactions'), where('user_id', '==', user.uid));
-        const snap = await getDocs(q);
-        const items = [];
-        snap.forEach(doc => { const d = doc.data(); if (d.description?.toLowerCase().includes(term)) items.push({ id: doc.id, ...d, _type: 'tx' }); });
-        setResults(items.sort((a, b) => b.date?.localeCompare(a.date)));
-      } else {
-        const q = query(collection(db, 'inventory'), where('user_id', '==', user.uid));
-        const snap = await getDocs(q);
-        const items = [];
-        snap.forEach(doc => { const d = doc.data(); if (d.item_name?.toLowerCase().includes(term) || d.category?.toLowerCase().includes(term)) items.push({ id: doc.id, ...d, _type: 'inv' }); });
-        setResults(items);
+      try {
+        const term = search.trim().toLowerCase();
+        if (activeTab === 'Transactions') {
+          const docs = await getDocuments(
+            'transactions',
+            [{ field: 'business_id', operator: '==', value: activeBusinessId }],
+            { orderByField: 'date', orderDirection: 'desc', limit: 300 }
+          );
+          if (cancelled) return;
+          const matched = docs
+            .filter(
+              (d) =>
+                d.description?.toLowerCase().includes(term) ||
+                d.category_id?.toLowerCase().includes(term)
+            )
+            .map((d) => ({ ...d, _type: 'tx' }));
+          setResults(matched);
+        } else {
+          const docs = await getDocuments('inventory', [
+            { field: 'business_id', operator: '==', value: activeBusinessId },
+          ]);
+          if (cancelled) return;
+          const matched = docs
+            .filter(
+              (d) =>
+                d.item_name?.toLowerCase().includes(term) ||
+                d.category?.toLowerCase().includes(term) ||
+                d.barcode?.toLowerCase().includes(term)
+            )
+            .map((d) => ({ ...d, _type: 'inv' }));
+          setResults(matched);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-      setLoading(false);
+    }, 200);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
     };
-    fetch();
-  }, [search, activeTab, user]);
+  }, [search, activeTab, user, activeBusinessId]);
 
   return (
     <View style={styles.container}>
       <StatusBar barStyle="dark-content" backgroundColor={t.colors.surface} />
       <View style={styles.header}>
-        <TouchableOpacity onPress={onClose} style={styles.backBtn} activeOpacity={0.6}>
+        <TouchableOpacity onPress={handleClose} style={styles.backBtn} activeOpacity={0.6}>
           <Ionicons name="arrow-back" size={24} color={t.colors.dark} />
         </TouchableOpacity>
-        <TextInput style={styles.searchInput} placeholder="Search transactions & items..." placeholderTextColor={t.colors.medium} value={search} onChangeText={setSearch} autoFocus />
+        <TextInput
+          style={styles.searchInput}
+          placeholder="Search transactions, items, barcodes..."
+          placeholderTextColor={t.colors.medium}
+          value={search}
+          onChangeText={setSearch}
+          autoFocus
+        />
         {search.length > 0 && (
           <TouchableOpacity onPress={() => setSearch('')} activeOpacity={0.6}>
             <Ionicons name="close-circle" size={20} color={t.colors.medium} />
@@ -53,34 +98,85 @@ const SearchScreen = ({ onClose }) => {
         )}
       </View>
       <View style={styles.tabRow}>
-        {TABS.map(tab => (
-          <TouchableOpacity key={tab} style={[styles.tab, activeTab === tab && styles.tabActive]} onPress={() => setActiveTab(tab)} activeOpacity={0.7}>
+        {TABS.map((tab) => (
+          <TouchableOpacity
+            key={tab}
+            style={[styles.tab, activeTab === tab && styles.tabActive]}
+            onPress={() => setActiveTab(tab)}
+            activeOpacity={0.7}
+          >
             <Text style={[styles.tabText, activeTab === tab && styles.tabTextActive]}>{tab}</Text>
           </TouchableOpacity>
         ))}
       </View>
-      {loading ? <ActivityIndicator size="large" color={t.colors.primary} style={{ marginTop: 40 }} /> : (
+      {loading ? (
+        <ActivityIndicator size="large" color={t.colors.primary} style={{ marginTop: 40 }} />
+      ) : (
         <FlatList
           data={results}
-          keyExtractor={item => item.id}
+          keyExtractor={(item) => item.id}
           renderItem={({ item }) => (
             <View style={styles.resultCard}>
-              <View style={[styles.resultIcon, { backgroundColor: item._type === 'tx' ? (item.type === 'sale' ? t.colors.successLight : t.colors.dangerLight) : t.colors.primaryLight }]}>
-                <Ionicons name={item._type === 'tx' ? 'receipt-outline' : 'cube-outline'} size={18} color={item._type === 'tx' ? (item.type === 'sale' ? t.colors.success : t.colors.danger) : t.colors.primary} />
+              <View
+                style={[
+                  styles.resultIcon,
+                  {
+                    backgroundColor:
+                      item._type === 'tx'
+                        ? item.type === 'sale'
+                          ? t.colors.successLight
+                          : t.colors.dangerLight
+                        : t.colors.primaryLight,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={item._type === 'tx' ? 'receipt-outline' : 'cube-outline'}
+                  size={18}
+                  color={
+                    item._type === 'tx'
+                      ? item.type === 'sale'
+                        ? t.colors.success
+                        : t.colors.danger
+                      : t.colors.primary
+                  }
+                />
               </View>
               <View style={styles.resultInfo}>
-                <Text style={styles.resultName}>{item._type === 'tx' ? item.description : item.item_name}</Text>
-                <Text style={styles.resultMeta}>{item._type === 'tx' ? `${item.date} • ${item.type}` : `${item.category} • ${item.current_stock} ${item.unit}`}</Text>
+                <Text style={styles.resultName}>
+                  {item._type === 'tx' ? item.description : item.item_name}
+                </Text>
+                <Text style={styles.resultMeta}>
+                  {item._type === 'tx'
+                    ? `${formatDate(item.date)} • ${item.type}${item.category_id ? ` • ${item.category_id}` : ''}`
+                    : `${item.category} • ${item.current_stock} ${item.unit}`}
+                </Text>
               </View>
-              {item._type === 'tx' && (
-                <Text style={[styles.resultAmount, { color: item.type === 'sale' ? t.colors.success : t.colors.danger }]}>
-                  {item.type === 'sale' ? '+' : '-'}${item.amount?.toLocaleString()}
+              {item._type === 'tx' ? (
+                <Text
+                  style={[
+                    styles.resultAmount,
+                    { color: item.type === 'sale' ? t.colors.success : t.colors.danger },
+                  ]}
+                >
+                  {item.type === 'sale' ? '+' : '-'}
+                  {formatCurrency(item.amount)}
+                </Text>
+              ) : (
+                <Text style={[styles.resultAmount, { color: t.colors.primary }]}>
+                  {formatCurrency(item.selling_price)}
                 </Text>
               )}
             </View>
           )}
           contentContainerStyle={styles.list}
-          ListEmptyComponent={search.length >= 2 ? <Text style={styles.empty}>No results found</Text> : <Text style={styles.empty}>Type at least 2 characters</Text>}
+          ListEmptyComponent={
+            search.trim().length >= 2 ? (
+              <Text style={styles.empty}>No matching records in this business</Text>
+            ) : (
+              <Text style={styles.empty}>Type at least 2 characters to search</Text>
+            )
+          }
         />
       )}
     </View>

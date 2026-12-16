@@ -1,10 +1,26 @@
-import { collection, addDoc, updateDoc, deleteDoc, doc, getDocs, getDoc, query, where, setDoc } from 'firebase/firestore';
-import { db } from '../../firebase';
+import {
+  collection,
+  addDoc,
+  updateDoc,
+  deleteDoc,
+  doc,
+  getDocs,
+  getDoc,
+  query,
+  where,
+  orderBy,
+  limit as firestoreLimit,
+  setDoc,
+} from 'firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useOffline } from '../context/OfflineContext';
-
-const CACHE_PREFIX = '@kita_log_cache_';
-const QUEUE_KEY = '@kita_log_write_queue';
+import { db } from '../../firebase';
+import {
+  CACHE_PREFIX,
+  enqueueWriteOperation,
+  isRetryableNetworkError,
+  notifyOfflineState,
+  syncAllQueuedOperations,
+} from './syncService';
 
 async function cacheData(key, data) {
   try {
@@ -24,69 +40,17 @@ async function getCachedData(key) {
   }
 }
 
-async function addToQueue(operation) {
-  try {
-    const queue = JSON.parse(await AsyncStorage.getItem(QUEUE_KEY)) || [];
-    queue.push({ ...operation, id: Date.now() });
-    await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
-  } catch (e) {
-    console.warn('Queue write failed:', e);
-  }
-}
-
-async function flushQueue() {
-  try {
-    const queue = JSON.parse(await AsyncStorage.getItem(QUEUE_KEY)) || [];
-    for (const op of queue) {
-      try {
-        switch (op.type) {
-          case 'add':
-            await addDoc(collection(db, op.collection), op.data);
-            break;
-          case 'update':
-            await updateDoc(doc(db, op.collection, op.id), op.data);
-            break;
-          case 'delete':
-            await deleteDoc(doc(db, op.collection, op.id));
-            break;
-          case 'set':
-            await setDoc(doc(db, op.collection, op.id), op.data, { merge: true });
-            break;
-        }
-      } catch (e) {
-        console.error('Queue flush error for op', op, e);
-        return;
-      }
-    }
-    await AsyncStorage.setItem(QUEUE_KEY, '[]');
-  } catch (e) {
-    console.warn('Queue flush failed:', e);
-  }
-}
-
-function setOfflineFlag() {
-  // This function will be replaced by hook usage in components
-  // We'll export a function to set the offline state globally via context.
-  if (typeof globalThis.__setOffline === 'function') {
-    globalThis.__setOffline(true);
-  }
-}
-
-function clearOfflineFlag() {
-  if (typeof globalThis.__setOffline === 'function') {
-    globalThis.__setOffline(false);
-  }
-}
-
 export const addDocument = async (collectionName, data) => {
   try {
     const docRef = await addDoc(collection(db, collectionName), data);
-    await flushQueue();
-    clearOfflineFlag();
+    notifyOfflineState(false);
+    syncAllQueuedOperations().catch(() => {});
     return docRef;
   } catch (e) {
-    await addToQueue({ type: 'add', collection: collectionName, data });
-    setOfflineFlag();
+    if (isRetryableNetworkError(e)) {
+      await enqueueWriteOperation({ type: 'add', collection: collectionName, data });
+      notifyOfflineState(true);
+    }
     throw e;
   }
 };
@@ -94,12 +58,14 @@ export const addDocument = async (collectionName, data) => {
 export const updateDocument = async (collectionName, docId, data) => {
   try {
     await updateDoc(doc(db, collectionName, docId), data);
-    await flushQueue();
-    clearOfflineFlag();
+    notifyOfflineState(false);
+    syncAllQueuedOperations().catch(() => {});
     return true;
   } catch (e) {
-    await addToQueue({ type: 'update', collection: collectionName, id: docId, data });
-    setOfflineFlag();
+    if (isRetryableNetworkError(e)) {
+      await enqueueWriteOperation({ type: 'update', collection: collectionName, docId, data });
+      notifyOfflineState(true);
+    }
     throw e;
   }
 };
@@ -107,12 +73,14 @@ export const updateDocument = async (collectionName, docId, data) => {
 export const deleteDocument = async (collectionName, docId) => {
   try {
     await deleteDoc(doc(db, collectionName, docId));
-    await flushQueue();
-    clearOfflineFlag();
+    notifyOfflineState(false);
+    syncAllQueuedOperations().catch(() => {});
     return true;
   } catch (e) {
-    await addToQueue({ type: 'delete', collection: collectionName, id: docId });
-    setOfflineFlag();
+    if (isRetryableNetworkError(e)) {
+      await enqueueWriteOperation({ type: 'delete', collection: collectionName, docId });
+      notifyOfflineState(true);
+    }
     throw e;
   }
 };
@@ -120,12 +88,14 @@ export const deleteDocument = async (collectionName, docId) => {
 export const setDocument = async (collectionName, docId, data) => {
   try {
     await setDoc(doc(db, collectionName, docId), data, { merge: true });
-    await flushQueue();
-    clearOfflineFlag();
+    notifyOfflineState(false);
+    syncAllQueuedOperations().catch(() => {});
     return true;
   } catch (e) {
-    await addToQueue({ type: 'set', collection: collectionName, id: docId, data });
-    setOfflineFlag();
+    if (isRetryableNetworkError(e)) {
+      await enqueueWriteOperation({ type: 'set', collection: collectionName, docId, data });
+      notifyOfflineState(true);
+    }
     throw e;
   }
 };
@@ -134,7 +104,7 @@ export const getSingleDocument = async (collectionName, docId) => {
   const cacheKey = `${collectionName}_${docId}`;
   try {
     const docSnap = await getDoc(doc(db, collectionName, docId));
-    clearOfflineFlag();
+    notifyOfflineState(false);
     if (docSnap.exists()) {
       const data = { id: docSnap.id, ...docSnap.data() };
       await cacheData(cacheKey, data);
@@ -142,26 +112,34 @@ export const getSingleDocument = async (collectionName, docId) => {
     }
     return null;
   } catch (e) {
-    setOfflineFlag();
+    if (isRetryableNetworkError(e)) {
+      notifyOfflineState(true);
+    }
     const cached = await getCachedData(cacheKey);
     return cached || null;
   }
 };
 
-export const getDocuments = async (collectionName, filters = []) => {
-  const cacheKey = `${collectionName}_${JSON.stringify(filters)}`;
+export const getDocuments = async (collectionName, filters = [], options = {}) => {
+  const cacheKey = `${collectionName}_${JSON.stringify(filters)}_${JSON.stringify(options)}`;
   try {
-    let q = collection(db, collectionName);
-    filters.forEach(({ field, operator, value }) => {
-      q = query(q, where(field, operator, value));
-    });
+    const constraints = filters.map(({ field, operator, value }) => where(field, operator, value));
+    if (options.orderByField) {
+      constraints.push(orderBy(options.orderByField, options.orderDirection || 'desc'));
+    }
+    if (options.limit) {
+      constraints.push(firestoreLimit(options.limit));
+    }
+    const q = query(collection(db, collectionName), ...constraints);
     const snap = await getDocs(q);
-    clearOfflineFlag();
-    const docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    notifyOfflineState(false);
+    const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     await cacheData(cacheKey, docs);
     return docs;
   } catch (e) {
-    setOfflineFlag();
+    if (isRetryableNetworkError(e)) {
+      notifyOfflineState(true);
+    }
     const cached = await getCachedData(cacheKey);
     return cached || [];
   }

@@ -1,41 +1,79 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { View, Text, TouchableOpacity, Modal, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { t } from '../styles/designSystem';
+import { clampDay, getDaysInMonth } from '../utils/dateUtils';
+
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+function parseDateParts(selectedDate) {
+  const now = new Date();
+  if (!selectedDate || typeof selectedDate !== 'string') {
+    return { year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() };
+  }
+  const parts = selectedDate.split('-');
+  const year = parseInt(parts[0], 10) || now.getFullYear();
+  const month = Math.max(1, Math.min(12, parseInt(parts[1], 10) || now.getMonth() + 1));
+  const day = clampDay(year, month, parseInt(parts[2], 10) || now.getDate());
+  return { year, month, day };
+}
 
 const DatePickerModal = ({ visible, onClose, selectedDate, onSelect }) => {
-  const [year, setYear] = useState(parseInt(selectedDate.split('-')[0]) || new Date().getFullYear());
-  const [month, setMonth] = useState(parseInt(selectedDate.split('-')[1]) || new Date().getMonth() + 1);
-  const [day, setDay] = useState(parseInt(selectedDate.split('-')[2]) || new Date().getDate());
+  const initial = parseDateParts(selectedDate);
+  const [year, setYear] = useState(initial.year);
+  const [month, setMonth] = useState(initial.month);
+  const [day, setDay] = useState(initial.day);
 
-  const daysInMonth = new Date(year, month, 0).getDate();
-  const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  useEffect(() => {
+    if (visible) {
+      const parsed = parseDateParts(selectedDate);
+      setYear(parsed.year);
+      setMonth(parsed.month);
+      setDay(parsed.day);
+    }
+  }, [visible, selectedDate]);
+
+  const daysInMonth = getDaysInMonth(year, month);
+
+  const changeYear = (nextYear) => {
+    setYear(nextYear);
+    setDay((prevDay) => clampDay(nextYear, month, prevDay));
+  };
+
+  const changeMonth = (nextMonth) => {
+    setMonth(nextMonth);
+    setDay((prevDay) => clampDay(year, nextMonth, prevDay));
+  };
 
   const handleSelect = () => {
-    const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    const validDay = clampDay(year, month, day);
+    const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(validDay).padStart(2, '0')}`;
     onSelect(dateStr);
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade">
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.overlay}>
         <View style={styles.card}>
           <Text style={styles.title}>Select Date</Text>
           <View style={styles.selectorRow}>
-            <TouchableOpacity style={styles.arrowBtn} onPress={() => setYear(y => y - 1)}>
+            <TouchableOpacity style={styles.arrowBtn} onPress={() => changeYear(year - 1)}>
               <Ionicons name="chevron-back" size={20} color={t.colors.primary} />
             </TouchableOpacity>
             <Text style={styles.yearText}>{year}</Text>
-            <TouchableOpacity style={styles.arrowBtn} onPress={() => setYear(y => y + 1)}>
+            <TouchableOpacity style={styles.arrowBtn} onPress={() => changeYear(year + 1)}>
               <Ionicons name="chevron-forward" size={20} color={t.colors.primary} />
             </TouchableOpacity>
           </View>
           <View style={styles.selectorRow}>
-            <TouchableOpacity style={styles.arrowBtn} onPress={() => setMonth(m => m === 1 ? 12 : m - 1)}>
+            <TouchableOpacity style={styles.arrowBtn} onPress={() => changeMonth(month === 1 ? 12 : month - 1)}>
               <Ionicons name="chevron-back" size={20} color={t.colors.primary} />
             </TouchableOpacity>
-            <Text style={styles.monthText}>{monthNames[month - 1]}</Text>
-            <TouchableOpacity style={styles.arrowBtn} onPress={() => setMonth(m => m === 12 ? 1 : m + 1)}>
+            <Text style={styles.monthText}>{MONTH_NAMES[month - 1]}</Text>
+            <TouchableOpacity style={styles.arrowBtn} onPress={() => changeMonth(month === 12 ? 1 : month + 1)}>
               <Ionicons name="chevron-forward" size={20} color={t.colors.primary} />
             </TouchableOpacity>
           </View>

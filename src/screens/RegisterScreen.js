@@ -35,13 +35,13 @@ const RegisterScreen = ({ navigation }) => {
   ]).current;
 
   useEffect(() => {
-    Animated.spring(logoScale, { toValue: 1, damping: 12, stiffness: 120, useNativeDriver: false }).start();
+    Animated.spring(logoScale, { toValue: 1, damping: 12, stiffness: 120, useNativeDriver: true }).start();
     Animated.parallel([
-      Animated.timing(cardOpacity, { toValue: 1, duration: 400, useNativeDriver: false }),
-      Animated.timing(cardTranslateY, { toValue: 0, duration: 400, useNativeDriver: false }),
+      Animated.timing(cardOpacity, { toValue: 1, duration: 400, useNativeDriver: true }),
+      Animated.timing(cardTranslateY, { toValue: 0, duration: 400, useNativeDriver: true }),
     ]).start();
     Animated.stagger(70, fieldAnimations.map(anim =>
-      Animated.timing(anim, { toValue: 1, duration: 300, useNativeDriver: false })
+      Animated.timing(anim, { toValue: 1, duration: 300, useNativeDriver: true })
     )).start();
   }, []);
 
@@ -71,7 +71,7 @@ const RegisterScreen = ({ navigation }) => {
       toValue: pressed ? 0.97 : 1,
       damping: 15,
       stiffness: 200,
-      useNativeDriver: false,
+      useNativeDriver: true,
     }).start();
   };
 
