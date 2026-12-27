@@ -1,7 +1,8 @@
 import 'react-native-gesture-handler';
 import React from 'react';
 import { NavigationContainer } from '@react-navigation/native';
-import { ActivityIndicator, View, StyleSheet } from 'react-native';
+import { ActivityIndicator, View, Text, StyleSheet } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
   useFonts,
@@ -25,7 +26,7 @@ import OfflineBanner from './src/components/OfflineBanner';
 
 const Root = () => {
   const { user, loading } = useAuth();
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     'SpaceGrotesk-Regular': SpaceGrotesk_400Regular,
     'SpaceGrotesk-Bold': SpaceGrotesk_700Bold,
     'Inter-Light': Inter_300Light,
@@ -35,7 +36,7 @@ const Root = () => {
     'Inter-Bold': Inter_700Bold,
   });
 
-  if (loading || !fontsLoaded) {
+  if (loading || (!fontsLoaded && !fontError)) {
     return (
       <View style={styles.loading}>
         <ActivityIndicator size="large" color="#2563EB" />
@@ -55,28 +56,70 @@ const Root = () => {
   );
 };
 
+class AppErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <View style={styles.loading}>
+          <Text style={styles.errorTitle}>Something went wrong</Text>
+          <Text style={styles.errorBody}>
+            {String(this.state.error?.message || this.state.error)}
+          </Text>
+        </View>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   return (
-    <SafeAreaProvider>
-      <ThemeProvider>
-        <LoadingProvider>
-          <OfflineProvider>
-            <AuthProvider>
-              <Root />
-            </AuthProvider>
-          </OfflineProvider>
-        </LoadingProvider>
-      </ThemeProvider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={styles.gestureRoot}>
+      <AppErrorBoundary>
+        <SafeAreaProvider>
+          <ThemeProvider>
+            <LoadingProvider>
+              <OfflineProvider>
+                <AuthProvider>
+                  <Root />
+                </AuthProvider>
+              </OfflineProvider>
+            </LoadingProvider>
+          </ThemeProvider>
+        </SafeAreaProvider>
+      </AppErrorBoundary>
+    </GestureHandlerRootView>
   );
 }
 
 const styles = StyleSheet.create({
+  gestureRoot: {
+    flex: 1,
+  },
   loading: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
+    padding: 24,
     backgroundColor: '#F8FAFC',
+  },
+  errorTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#0F172A',
+    marginBottom: 8,
+  },
+  errorBody: {
+    fontSize: 13,
+    color: '#64748B',
+    textAlign: 'center',
   },
   navRoot: {
     flex: 1,

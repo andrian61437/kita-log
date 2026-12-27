@@ -1,4 +1,12 @@
-import { getLocalDateString } from './dateUtils';
+import { getLocalDateString } from './dateUtils.js';
+
+export const DEMO_ACCOUNT = {
+  email: 'demo@kitalog.app',
+  password: 'Demo1234!',
+  username: 'Demo Owner',
+  companyName: 'Aling Nena Sari-Sari Store (Demo)',
+  businessType: 'Sari-sari Store',
+};
 
 export const getSampleInventory = (businessType = 'Sari-sari Store') => {
   const baseItems = {
@@ -41,10 +49,93 @@ export const getSampleInventory = (businessType = 'Sari-sari Store') => {
 export const getSampleTransactions = (businessId) => {
   const today = getLocalDateString(new Date());
   const yesterday = getLocalDateString(new Date(Date.now() - 86400000));
+  const nextWeek = getLocalDateString(new Date(Date.now() + 7 * 86400000));
   const nowIso = new Date().toISOString();
   return [
-    { business_id: businessId, type: 'sale', amount: 450, description: 'Sold assorted items', date: today, time: '10:30', item_id: null, quantity: 0, created_at: nowIso },
-    { business_id: businessId, type: 'expense', amount: 250, description: 'Restock supplies', category_id: 'Supplies', date: today, time: '14:15', item_id: null, quantity: 0, created_at: nowIso },
-    { business_id: businessId, type: 'sale', amount: 120, description: 'Sold snacks', date: yesterday, time: '09:00', item_id: null, quantity: 0, created_at: nowIso },
+    {
+      business_id: businessId,
+      type: 'sale',
+      amount: 450,
+      total_cost: 305,
+      description: 'Sold assorted groceries',
+      payment_method: 'Cash',
+      payment_status: 'paid',
+      is_utang: false,
+      amount_paid: 450,
+      balance_due: 0,
+      date: today,
+      time: '10:30',
+      item_id: null,
+      quantity: 0,
+      created_at: nowIso,
+    },
+    {
+      business_id: businessId,
+      type: 'sale',
+      amount: 180,
+      total_cost: 125,
+      description: 'Coca-Cola 1L x3',
+      payment_method: 'GCash',
+      payment_status: 'paid',
+      is_utang: false,
+      amount_paid: 180,
+      balance_due: 0,
+      date: today,
+      time: '13:10',
+      item_id: null,
+      quantity: 0,
+      created_at: nowIso,
+    },
+    {
+      business_id: businessId,
+      type: 'sale',
+      amount: 240,
+      total_cost: 165,
+      description: 'Weekly groceries (Utang)',
+      payment_method: 'Cash',
+      payment_status: 'partial',
+      is_utang: true,
+      amount_paid: 100,
+      balance_due: 140,
+      customer_name: 'Mang Juan',
+      customer_phone: '09171234567',
+      due_date: nextWeek,
+      payment_history: [{ amount: 100, method: 'Cash', date: today }],
+      date: today,
+      time: '15:00',
+      item_id: null,
+      quantity: 0,
+      created_at: nowIso,
+    },
+    {
+      business_id: businessId,
+      type: 'expense',
+      amount: 250,
+      description: 'Electricity & store supplies',
+      category_id: 'Supplies',
+      payment_method: 'Cash',
+      date: today,
+      time: '14:15',
+      item_id: null,
+      quantity: 0,
+      created_at: nowIso,
+    },
+    {
+      business_id: businessId,
+      type: 'sale',
+      amount: 120,
+      total_cost: 76,
+      description: 'Sold snacks',
+      payment_method: 'Maya',
+      payment_status: 'paid',
+      is_utang: false,
+      amount_paid: 120,
+      balance_due: 0,
+      date: yesterday,
+      time: '09:00',
+      item_id: null,
+      quantity: 0,
+      created_at: nowIso,
+    },
   ];
 };

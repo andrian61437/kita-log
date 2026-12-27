@@ -17,7 +17,7 @@ const LoginScreen = ({ navigation }) => {
   const [resetMode, setResetMode] = useState(false);
   const [errors, setErrors] = useState({});
   const [successMessage, setSuccessMessage] = useState('');
-  const { login } = useAuth();
+  const { login, loginDemo } = useAuth();
 
   const logoScale = useRef(new Animated.Value(0)).current;
   const cardOpacity = useRef(new Animated.Value(0)).current;
@@ -72,6 +72,19 @@ const LoginScreen = ({ navigation }) => {
           ? 'Invalid email or password'
           : e.message || 'Login failed';
       setErrors({ form: message });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDemoLogin = async () => {
+    setSuccessMessage('');
+    setErrors({});
+    setSubmitting(true);
+    try {
+      await loginDemo();
+    } catch (e) {
+      setErrors({ form: e?.message || 'Could not open demo account' });
     } finally {
       setSubmitting(false);
     }
@@ -289,20 +302,31 @@ const LoginScreen = ({ navigation }) => {
                 </TouchableOpacity>
               </>
             ) : (
-              <TouchableOpacity
-                style={[styles.primaryBtn, submitting && styles.btnDisabled]}
-                onPress={handleLogin}
-                disabled={submitting}
-                onPressIn={() => animateButton(true)}
-                onPressOut={() => animateButton(false)}
-                activeOpacity={0.9}
-              >
-                {submitting ? (
-                  <ActivityIndicator color={t.colors.white} />
-                ) : (
-                  <Text style={styles.primaryBtnText}>Sign In →</Text>
-                )}
-              </TouchableOpacity>
+              <>
+                <TouchableOpacity
+                  style={[styles.primaryBtn, submitting && styles.btnDisabled]}
+                  onPress={handleLogin}
+                  disabled={submitting}
+                  onPressIn={() => animateButton(true)}
+                  onPressOut={() => animateButton(false)}
+                  activeOpacity={0.9}
+                >
+                  {submitting ? (
+                    <ActivityIndicator color={t.colors.white} />
+                  ) : (
+                    <Text style={styles.primaryBtnText}>Sign In →</Text>
+                  )}
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.demoBtn, submitting && styles.btnDisabled]}
+                  onPress={handleDemoLogin}
+                  disabled={submitting}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="sparkles-outline" size={18} color={t.colors.primary} />
+                  <Text style={styles.demoBtnText}>Try Demo Account</Text>
+                </TouchableOpacity>
+              </>
             )}
           </Animated.View>
         </Animated.View>
@@ -329,7 +353,7 @@ const styles = StyleSheet.create({
   logoBlue: { fontSize: 32, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.primary, letterSpacing: -0.5 },
   logoOrange: { fontSize: 32, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.secondary, letterSpacing: -0.5 },
   tagline: { fontSize: 14, fontFamily: t.typography.body, color: t.colors.medium, marginTop: t.spacing.sm },
-  card: { backgroundColor: t.colors.surface, borderRadius: 24, padding: t.spacing.xxl, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.1, shadowRadius: 16, elevation: 8 },
+  card: { backgroundColor: t.colors.surface, borderRadius: 24, padding: t.spacing.xxl, width: '100%', maxWidth: 460, alignSelf: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.1, shadowRadius: 16, elevation: 8 },
   welcome: { fontSize: 28, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.dark, marginBottom: 4 },
   subtitle: { fontSize: 15, fontFamily: t.typography.body, color: t.colors.medium, marginBottom: t.spacing.xxl },
   successBanner: { color: t.colors.success, backgroundColor: t.colors.successLight, padding: 10, borderRadius: 8, fontSize: 13, fontFamily: t.typography.bodyMedium, marginBottom: 12 },
@@ -341,7 +365,7 @@ const styles = StyleSheet.create({
   input: { flex: 1, paddingHorizontal: t.spacing.md, fontSize: 16, fontFamily: t.typography.body, color: t.colors.dark, height: '100%', paddingRight: 48 },
   eyeBtn: { position: 'absolute', right: 0, top: 0, bottom: 0, justifyContent: 'center', alignItems: 'center', width: 48 },
   errorText: { color: t.colors.danger, fontSize: 12, marginTop: 4, fontFamily: t.typography.body },
-  optionsRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: t.spacing.xxl },
+  optionsRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: t.spacing.sm, marginBottom: t.spacing.xxl },
   checkRow: { flexDirection: 'row', alignItems: 'center', gap: t.spacing.sm },
   checkText: { fontSize: 13, fontFamily: t.typography.body, color: t.colors.medium },
   forgotText: { fontSize: 13, fontFamily: t.typography.bodySemiBold, fontWeight: '600', color: t.colors.primary },
@@ -349,6 +373,8 @@ const styles = StyleSheet.create({
   primaryBtn: { backgroundColor: t.colors.primary, borderRadius: t.radius.button, height: 52, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 4, elevation: 3 },
   btnDisabled: { opacity: 0.7 },
   primaryBtnText: { color: t.colors.white, fontSize: 16, fontFamily: t.typography.bodySemiBold, fontWeight: '600' },
+  demoBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: t.spacing.md, backgroundColor: t.colors.primaryLight, borderRadius: t.radius.button, borderWidth: 1.5, borderColor: t.colors.primary, height: 48 },
+  demoBtnText: { color: t.colors.primary, fontSize: 15, fontFamily: t.typography.bodySemiBold, fontWeight: '600' },
   secondaryBtn: { alignItems: 'center', paddingVertical: t.spacing.md },
   secondaryBtnText: { fontSize: 14, fontFamily: t.typography.bodySemiBold, fontWeight: '600', color: t.colors.primary },
   footer: { alignItems: 'center', marginTop: t.spacing.xxl },

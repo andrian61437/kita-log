@@ -21,7 +21,7 @@ import {
 import { httpsCallable } from 'firebase/functions';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { auth, authAPI, db } from '../../firebase';
-import { getSampleInventory, getSampleTransactions } from '../utils/sampleData';
+import { DEMO_ACCOUNT, getSampleInventory, getSampleTransactions } from '../utils/sampleData';
 import { clearOfflineCacheAndQueue } from '../services/syncService';
 import { getAppFunctions } from '../services/geminiService';
 import { useLoading } from './LoadingContext';
@@ -190,7 +190,6 @@ export const AuthProvider = ({ children }) => {
         date_format: DEFAULT_SETTINGS.date_format,
         created_at: nowIso,
       });
-      await seedBusinessData(bizDoc.id, initialBizType);
       await fetchBusinesses(uid);
       setActiveBusinessId(bizDoc.id);
       await AsyncStorage.setItem(ACTIVE_BUSINESS_KEY, bizDoc.id).catch(() => {});
@@ -210,6 +209,71 @@ export const AuthProvider = ({ children }) => {
       await signInWithEmailAndPassword(auth, email, password);
     } catch (e) {
       console.error('Login error:', e);
+      throw e;
+    } finally {
+      hideLoading();
+    }
+  };
+
+  const loginDemo = async () => {
+    showLoading('Opening Demo Account...');
+    try {
+      await authAPI.setWebRememberMe(true);
+      let credential;
+      let createdFresh = false;
+      try {
+        credential = await signInWithEmailAndPassword(
+          auth,
+          DEMO_ACCOUNT.email,
+          DEMO_ACCOUNT.password
+        );
+      } catch (signInErr) {
+        if (
+          signInErr?.code === 'auth/user-not-found' ||
+          signInErr?.code === 'auth/invalid-credential'
+        ) {
+          credential = await createUserWithEmailAndPassword(
+            auth,
+            DEMO_ACCOUNT.email,
+            DEMO_ACCOUNT.password
+          );
+          createdFresh = true;
+        } else {
+          throw signInErr;
+        }
+      }
+
+      const uid = credential.user.uid;
+      const nowIso = new Date().toISOString();
+      if (createdFresh) {
+        const userProfile = {
+          username: DEMO_ACCOUNT.username,
+          email: DEMO_ACCOUNT.email,
+          company_name: DEMO_ACCOUNT.companyName,
+          created_at: nowIso,
+        };
+        await setDoc(doc(db, 'users', uid), userProfile);
+        setUser({ uid, ...userProfile });
+      }
+
+      const existingBiz = await fetchBusinesses(uid);
+      if (existingBiz.length === 0) {
+        const bizDoc = await addDoc(collection(db, 'businesses'), {
+          business_name: DEMO_ACCOUNT.companyName,
+          business_type: DEMO_ACCOUNT.businessType,
+          owner_uid: uid,
+          currency_symbol: DEFAULT_SETTINGS.currency_symbol,
+          date_format: DEFAULT_SETTINGS.date_format,
+          created_at: nowIso,
+        });
+        await seedBusinessData(bizDoc.id, DEMO_ACCOUNT.businessType);
+        await fetchBusinesses(uid);
+        setActiveBusinessId(bizDoc.id);
+        await AsyncStorage.setItem(ACTIVE_BUSINESS_KEY, bizDoc.id).catch(() => {});
+      }
+      setShowAddBusinessModal(false);
+    } catch (e) {
+      console.error('Demo login error:', e);
       throw e;
     } finally {
       hideLoading();
@@ -301,7 +365,6 @@ export const AuthProvider = ({ children }) => {
       };
       const docRef = await addDoc(collection(db, 'businesses'), newBiz);
       const businessId = docRef.id;
-      await seedBusinessData(businessId, businessType);
 
       await fetchBusinesses(uid);
       setActiveBusinessId(businessId);
@@ -423,6 +486,7 @@ export const AuthProvider = ({ children }) => {
     bumpInventoryVersion,
     register,
     login,
+    loginDemo,
     logout,
     updateUserProfile,
     updateSettings,

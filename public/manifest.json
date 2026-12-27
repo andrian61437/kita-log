@@ -1,0 +1,19 @@
+{
+  "name": "KITA-LOG",
+  "short_name": "KITA-LOG",
+  "description": "AI-Assisted Financial, Inventory & Credit (Utang) Management for Philippine Micro-Enterprises",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#E8EDF3",
+  "theme_color": "#1A56DB",
+  "icons": [
+    {
+      "src": "/icon-512.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

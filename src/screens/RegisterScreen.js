@@ -165,7 +165,7 @@ const styles = StyleSheet.create({
   logoBlue: { fontSize: 28, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.primary, letterSpacing: -0.5 },
   logoOrange: { fontSize: 28, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.secondary, letterSpacing: -0.5 },
   tagline: { fontSize: 13, fontFamily: t.typography.body, color: t.colors.medium, marginTop: 4 },
-  card: { backgroundColor: t.colors.surface, borderRadius: 20, padding: t.spacing.lg, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.1, shadowRadius: 16, elevation: 8 },
+  card: { backgroundColor: t.colors.surface, borderRadius: 20, padding: t.spacing.lg, width: '100%', maxWidth: 460, alignSelf: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.1, shadowRadius: 16, elevation: 8 },
   welcome: { fontSize: 24, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.dark, marginBottom: 2 },
   subtitle: { fontSize: 13, fontFamily: t.typography.body, color: t.colors.medium, marginBottom: t.spacing.md },
   errorBanner: { color: t.colors.danger, fontSize: 13, fontFamily: t.typography.bodyMedium, marginBottom: 6 },

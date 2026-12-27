@@ -1,0 +1,33 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+web-build/
+.expo/
+android/
+ios/
+*.apk
+*.aab
+*.ipa
+
+# Environment files (EAS uses cloud env variables)
+.env
+.env.*
+
+# Non-app workspace folders (prevents Windows symlink EPERM & huge uploads)
+.agents/
+.claude/
+.agent/
+.gemini/
+exports/
+functions/
+tests/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+firebase-debug.log*

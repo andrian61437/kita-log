@@ -2,7 +2,7 @@
   "expo": {
     "name": "KITA-LOG",
     "slug": "KITA-LOG",
-    "version": "1.0.0",
+    "version": "1.0.2",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -12,7 +12,8 @@
       "backgroundColor": "#E8EDF3"
     },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.arjizzy.KITALOG"
     },
     "android": {
       "adaptiveIcon": {
@@ -21,20 +22,34 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "package": "com.arjizzy.KITALOG"
+      "package": "com.arjizzy.KITALOG",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/favicon.png",
+      "name": "KITA-LOG",
+      "shortName": "KITA-LOG",
+      "description": "AI-Assisted Financial, Inventory & Credit (Utang) Management for Philippine Micro-Enterprises",
+      "themeColor": "#1A56DB",
+      "backgroundColor": "#E8EDF3",
+      "display": "standalone"
     },
     "plugins": [
       "expo-notifications",
       "expo-camera",
-      "expo-image-picker"
+      "expo-image-picker",
+      "expo-font"
     ],
     "extra": {
       "eas": {
-        "projectId": "2164c293-2478-40cc-b67b-27ed65ba12b3"
+        "projectId": "4569f50c-a9af-4ac5-aa81-25b00e423efc"
       }
-    }
+    },
+    "owner": "andrian61437"
   }
 }
