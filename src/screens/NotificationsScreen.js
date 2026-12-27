@@ -4,6 +4,7 @@ import {
   ActivityIndicator, RefreshControl,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import { getDocuments, updateDocument } from '../services/firestoreService';
@@ -12,6 +13,7 @@ import FadeInView from '../components/FadeInView';
 import { useFormat } from '../utils/format';
 
 const NotificationsScreen = ({ onClose, navigation }) => {
+  const insets = useSafeAreaInsets();
   const { user, activeBusinessId } = useAuth();
   const { formatRelativeTime } = useFormat();
   const [items, setItems] = useState([]);
@@ -23,65 +25,78 @@ const NotificationsScreen = ({ onClose, navigation }) => {
     else navigation?.goBack?.();
   };
 
-  const loadNotifications = useCallback(async (isRefresh = false) => {
-    if (!user) return;
-    if (isRefresh) setRefreshing(true);
-    else setLoading(true);
+  const loadNotifications = useCallback(
+    async (isRefresh = false) => {
+      if (!user?.uid) {
+        setItems([]);
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
 
-    try {
-      const [notifDocs, invDocs] = await Promise.all([
-        getDocuments(
-          'notifications',
-          [{ field: 'user_id', operator: '==', value: user.uid }],
-          { orderByField: 'created_at', orderDirection: 'desc', limit: 50 }
-        ),
-        activeBusinessId
-          ? getDocuments('inventory', [
-              { field: 'business_id', operator: '==', value: activeBusinessId },
-            ])
-          : Promise.resolve([]),
-      ]);
+      if (isRefresh) setRefreshing(true);
+      else setLoading(true);
 
-      const lowStockAlerts = invDocs
-        .filter((d) => Number(d.current_stock) <= Number(d.low_stock_threshold))
-        .map((d) => ({
-          id: `stock_${d.id}`,
-          isLiveStock: true,
-          read: false,
-          icon: 'cube-outline',
-          color: Number(d.current_stock) <= 0 ? t.colors.danger : t.colors.warning,
-          title: Number(d.current_stock) <= 0 ? 'Out of Stock' : 'Low Stock Warning',
-          desc: `${d.item_name} (${d.current_stock} ${d.unit} remaining)`,
-          time: 'Active now',
+      try {
+        const [notifDocs, invDocs] = await Promise.all([
+          getDocuments(
+            'notifications',
+            [{ field: 'user_id', operator: '==', value: user.uid }],
+            { orderByField: 'created_at', orderDirection: 'desc', limit: 50 }
+          ).catch(() => []),
+          activeBusinessId
+            ? getDocuments('inventory', [
+                { field: 'business_id', operator: '==', value: activeBusinessId },
+              ]).catch(() => [])
+            : Promise.resolve([]),
+        ]);
+
+        const lowStockAlerts = (invDocs || [])
+          .filter((d) => Number(d.current_stock) <= Number(d.low_stock_threshold))
+          .map((d) => ({
+            id: `stock_${d.id}`,
+            isLiveStock: true,
+            read: false,
+            icon: 'cube-outline',
+            color: Number(d.current_stock) <= 0 ? t.colors.danger : t.colors.warning,
+            title: Number(d.current_stock) <= 0 ? 'Out of Stock' : 'Low Stock Warning',
+            desc: `${d.item_name} (${d.current_stock} ${d.unit} remaining)`,
+            createdAt: null,
+            timeLabel: 'Active now',
+          }));
+
+        const savedAlerts = (notifDocs || []).map((n) => ({
+          id: n.id,
+          isLiveStock: false,
+          read: Boolean(n.read),
+          icon:
+            n.type === 'low_stock'
+              ? 'alert-circle-outline'
+              : n.type === 'subscription'
+              ? 'rocket-outline'
+              : 'notifications-outline',
+          color:
+            n.type === 'low_stock'
+              ? t.colors.warning
+              : n.type === 'subscription'
+              ? t.colors.success
+              : t.colors.primary,
+          title: n.title || 'Notification',
+          desc: n.body || '',
+          createdAt: n.created_at || null,
+          timeLabel: null,
         }));
 
-      const savedAlerts = notifDocs.map((n) => ({
-        id: n.id,
-        isLiveStock: false,
-        read: Boolean(n.read),
-        icon:
-          n.type === 'low_stock'
-            ? 'alert-circle-outline'
-            : n.type === 'subscription'
-            ? 'rocket-outline'
-            : 'notifications-outline',
-        color:
-          n.type === 'low_stock'
-            ? t.colors.warning
-            : n.type === 'subscription'
-            ? t.colors.success
-            : t.colors.primary,
-        title: n.title || 'Notification',
-        desc: n.body || '',
-        time: formatRelativeTime(n.created_at),
-      }));
-
-      setItems([...lowStockAlerts, ...savedAlerts]);
-    } finally {
-      if (isRefresh) setRefreshing(false);
-      else setLoading(false);
-    }
-  }, [user, activeBusinessId, formatRelativeTime]);
+        setItems([...lowStockAlerts, ...savedAlerts]);
+      } catch (e) {
+        console.warn('Notifications load error:', e?.message);
+      } finally {
+        if (isRefresh) setRefreshing(false);
+        else setLoading(false);
+      }
+    },
+    [user?.uid, activeBusinessId]
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -102,7 +117,7 @@ const NotificationsScreen = ({ onClose, navigation }) => {
   };
 
   return (
-    <FadeInView style={styles.container}>
+    <FadeInView style={[styles.container, { paddingTop: insets.top }]}>
       <StatusBar barStyle="dark-content" backgroundColor={t.colors.surface} />
       <View style={styles.header}>
         <TouchableOpacity onPress={handleClose} style={styles.backBtn}>
@@ -132,7 +147,9 @@ const NotificationsScreen = ({ onClose, navigation }) => {
               <View style={styles.info}>
                 <Text style={styles.cardTitle}>{item.title}</Text>
                 <Text style={styles.cardDesc}>{item.desc}</Text>
-                <Text style={styles.cardTime}>{item.time}</Text>
+                <Text style={styles.cardTime}>
+                  {item.timeLabel || formatRelativeTime(item.createdAt)}
+                </Text>
               </View>
               {!item.read && <View style={styles.unreadDot} />}
             </View>
@@ -151,7 +168,7 @@ const NotificationsScreen = ({ onClose, navigation }) => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: t.colors.background },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: t.colors.surface, paddingTop: 52, paddingBottom: t.spacing.md, paddingHorizontal: t.spacing.lg, borderBottomWidth: 1, borderBottomColor: t.colors.border },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: t.colors.surface, paddingVertical: t.spacing.md, paddingHorizontal: t.spacing.lg, borderBottomWidth: 1, borderBottomColor: t.colors.border },
   backBtn: { width: 44, height: 44, justifyContent: 'center', alignItems: 'flex-start' },
   title: { fontSize: 18, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.dark },
   markRead: { fontSize: 13, fontFamily: t.typography.bodySemiBold, color: t.colors.primary },

@@ -651,7 +651,7 @@ const styles = StyleSheet.create({
   modalContent: { marginTop: t.spacing.sm, maxHeight: 500 },
   inputGroup: { marginBottom: t.spacing.md },
   label: { fontSize: 12, fontFamily: t.typography.bodyBold, fontWeight: '700', color: t.colors.medium, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: t.spacing.sm },
-  input: { backgroundColor: t.colors.background, borderRadius: t.radius.input, borderWidth: 1.5, borderColor: t.colors.border, paddingHorizontal: t.spacing.md, paddingVertical: 12, fontSize: 15, fontFamily: t.typography.body, color: t.colors.dark, height: 48 },
+  input: { backgroundColor: t.colors.background, borderRadius: t.radius.input, borderWidth: 1.5, borderColor: t.colors.border, paddingHorizontal: t.spacing.md, paddingVertical: 0, textAlignVertical: 'center', fontSize: 15, fontFamily: t.typography.body, color: t.colors.dark, height: 48 },
   barcodeFieldRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   scanBarcodeBtn: { width: 48, height: 48, borderRadius: t.radius.input, backgroundColor: t.colors.secondary, justifyContent: 'center', alignItems: 'center' },
   chipRow: { flexDirection: 'row', gap: t.spacing.sm },

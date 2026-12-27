@@ -19,6 +19,7 @@ import RecurringTransactionsScreen from '../screens/RecurringTransactionsScreen'
 import UtangScreen from '../screens/UtangScreen';
 import ChatbotScreen from '../screens/ChatbotScreen';
 import SearchScreen from '../screens/SearchScreen';
+import SubscriptionScreen from '../screens/SubscriptionScreen';
 import BusinessSwitcherModal from '../components/BusinessSwitcherModal';
 import AddBusinessScreen from '../screens/AddBusinessScreen';
 import { useAuth } from '../context/AuthContext';
@@ -119,6 +120,7 @@ const UtangRoute = withCloseNav(UtangScreen);
 const NotificationsRoute = withCloseNav(NotificationsScreen);
 const ChatbotRoute = withCloseNav(ChatbotScreen);
 const SearchRoute = withCloseNav(SearchScreen);
+const SubscriptionRoute = withCloseNav(SubscriptionScreen);
 const AddBusinessRoute = withCloseNav(AddBusinessScreen);
 
 const MainNavigator = () => (
@@ -140,6 +142,7 @@ const MainNavigator = () => (
     <Stack.Screen name="Notifications" component={NotificationsRoute} />
     <Stack.Screen name="Chatbot" component={ChatbotRoute} />
     <Stack.Screen name="Search" component={SearchRoute} />
+    <Stack.Screen name="Subscription" component={SubscriptionRoute} />
     <Stack.Screen name="AddBusiness" component={AddBusinessRoute} />
   </Stack.Navigator>
 );

@@ -31,9 +31,9 @@ const AddBusinessModal = ({ visible, onClose, onAdded }) => {
         if (onAdded) onAdded();
       } else if (result?.error === 'limit_reached') {
         if (Platform.OS === 'web') {
-          window.alert('Limit reached. You can have up to 2 businesses. Upgrade for ₱199 to add more.');
+          window.alert('Free Plan limit reached (up to 2 shops). Upgrade to KITA-LOG Pro (₱199/mo) to add unlimited shops.');
         } else {
-          Alert.alert('Limit Reached', 'You can have up to 2 businesses. Upgrade for ₱199 to add more.');
+          Alert.alert('Limit Reached', 'Free Plan includes up to 2 shops. Upgrade to KITA-LOG Pro (₱199/mo) to add unlimited shops.');
         }
       } else if (result?.error === 'add_failed') {
         const errorMsg = `Failed to add business: ${result.message || 'Unknown error'}`;
@@ -98,7 +98,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 20, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.dark, marginBottom: 16, textAlign: 'center' },
   inputGroup: { marginBottom: 16 },
   label: { fontSize: 12, fontFamily: t.typography.bodyBold, fontWeight: '700', color: t.colors.medium, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 },
-  input: { backgroundColor: t.colors.background, borderRadius: t.radius.input, borderWidth: 1.5, borderColor: t.colors.border, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, fontFamily: t.typography.body, color: t.colors.dark, height: 44 },
+  input: { backgroundColor: t.colors.background, borderRadius: t.radius.input, borderWidth: 1.5, borderColor: t.colors.border, paddingHorizontal: 12, paddingVertical: 0, textAlignVertical: 'center', fontSize: 15, fontFamily: t.typography.body, color: t.colors.dark, height: 46 },
   typeRow: { marginBottom: 20 },
   typeChip: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: t.radius.pill, backgroundColor: t.colors.background, borderWidth: 1, borderColor: t.colors.border, marginRight: 8 },
   typeChipActive: { backgroundColor: t.colors.primary, borderColor: t.colors.primary },

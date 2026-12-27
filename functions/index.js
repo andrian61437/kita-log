@@ -403,7 +403,7 @@ exports.updateSubscriptionPlan = onCall(async (request) => {
     throw new HttpsError('unauthenticated', 'User must be authenticated.');
   }
 
-  const { action, paymentReference } = request.data || {};
+  const { action, paymentReference, provider } = request.data || {};
   if (action !== 'unlock' && action !== 'cancel') {
     throw new HttpsError('invalid-argument', 'Action must be "unlock" or "cancel".');
   }
@@ -411,19 +411,23 @@ exports.updateSubscriptionPlan = onCall(async (request) => {
   const uid = request.auth.uid;
   const unlocked = action === 'unlock';
   const nowIso = new Date().toISOString();
+  const safeProvider = provider === 'Maya' ? 'Maya' : 'GCash';
 
   await db.collection('user_settings').doc(uid).set({
     business_limit_unlocked: unlocked,
     updated_at: nowIso,
   }, { merge: true });
 
+  const refSuffix = paymentReference ?
+    ` (Ref: ${String(paymentReference).slice(0, 40)})` : '';
+
   await db.collection('notifications').add({
     user_id: uid,
     type: 'subscription',
-    title: unlocked ? 'Premium Plan Activated' : 'Premium Plan Cancelled',
+    title: unlocked ? 'KITA-LOG Pro Activated (₱199/mo)' : 'KITA-LOG Pro Cancelled',
     body: unlocked ?
-      `Unlimited businesses unlocked${paymentReference ? ` (Ref: ${String(paymentReference).slice(0, 40)})` : ''}.` :
-      'Your account has returned to the Free tier (up to 2 businesses).',
+      `Unlimited shops & full AI unlocked via ${safeProvider}${refSuffix}.` :
+      'Your account has returned to the Free Plan (₱0 • up to 2 shops & 5 free AI uses/month).',
     read: false,
     created_at: nowIso,
   });

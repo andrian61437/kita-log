@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import { t } from '../styles/designSystem';
 import Toast from '../components/Toast';
+import UpgradeModal from '../components/UpgradeModal';
 
 const BUSINESS_TYPES = ['Sari-sari Store', 'Ukay-ukay', 'Online Seller', 'Micro-enterprise', 'Other'];
 
@@ -15,6 +16,7 @@ const AddBusinessScreen = ({ onClose, navigation }) => {
   const { addBusiness, closeAddBusinessModal } = useAuth();
   const [name, setName] = useState('');
   const [type, setType] = useState(BUSINESS_TYPES[0]);
+  const [upgradeVisible, setUpgradeVisible] = useState(false);
   const [toast, setToast] = useState({ visible: false, message: '', type: 'success' });
 
   const showToast = (msg, toastType = 'success') =>
@@ -40,7 +42,7 @@ const AddBusinessScreen = ({ onClose, navigation }) => {
         showToast('Business added successfully', 'success');
         handleClose();
       } else if (result?.error === 'limit_reached') {
-        showToast('Free tier limit (2 businesses) reached. Upgrade in Switch Business.', 'error');
+        setUpgradeVisible(true);
       } else if (result?.error === 'add_failed') {
         showToast(`Failed to add business: ${result.message || 'Unknown error'}`, 'error');
       } else {
@@ -95,6 +97,12 @@ const AddBusinessScreen = ({ onClose, navigation }) => {
           </TouchableOpacity>
         </View>
       </ScrollView>
+      <UpgradeModal
+        visible={upgradeVisible}
+        reason="Free Plan includes up to 2 shops. Upgrade to KITA-LOG Pro (₱199/mo) to add unlimited shops!"
+        onClose={() => setUpgradeVisible(false)}
+        onUpgraded={() => showToast('Pro Plan activated! Tap Add Business again to create your shop.', 'success')}
+      />
       <Toast
         message={toast.message}
         visible={toast.visible}
@@ -113,7 +121,7 @@ const styles = StyleSheet.create({
   content: { padding: t.spacing.lg },
   inputGroup: { marginBottom: 16 },
   label: { fontSize: 12, fontFamily: t.typography.bodyBold, fontWeight: '700', color: t.colors.medium, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 },
-  input: { backgroundColor: t.colors.background, borderRadius: t.radius.input, borderWidth: 1.5, borderColor: t.colors.border, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, fontFamily: t.typography.body, color: t.colors.dark, height: 44 },
+  input: { backgroundColor: t.colors.background, borderRadius: t.radius.input, borderWidth: 1.5, borderColor: t.colors.border, paddingHorizontal: 12, paddingVertical: 0, textAlignVertical: 'center', fontSize: 15, fontFamily: t.typography.body, color: t.colors.dark, height: 46 },
   typeRow: { marginBottom: 20 },
   typeChip: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: t.radius.pill, backgroundColor: t.colors.background, borderWidth: 1, borderColor: t.colors.border, marginRight: 8 },
   typeChipActive: { backgroundColor: t.colors.primary, borderColor: t.colors.primary },

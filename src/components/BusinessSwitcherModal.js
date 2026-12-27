@@ -91,14 +91,22 @@ const BusinessSwitcherModal = ({ visible, onClose }) => {
         {/* Plan status footer */}
         <View style={styles.planFooter}>
           <Text style={styles.planStatus}>
-            Current Plan: {unlocked ? 'Premium (Unlimited)' : 'Free (2 businesses)'}
+            Current Plan: {unlocked ? 'Pro Plan (₱199/mo • Unlimited)' : 'Free Plan (₱0 • Up to 2 shops)'}
           </Text>
-          {unlocked && (
+          {unlocked ? (
             <TouchableOpacity
               style={styles.cancelPlanBtn}
               onPress={() => setCancelPlanConfirmVisible(true)}
             >
-              <Text style={styles.cancelPlanText}>Cancel Plan</Text>
+              <Text style={styles.cancelPlanText}>Cancel Pro Plan</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={styles.upgradePlanBtn}
+              onPress={() => setUpgradeModalVisible(true)}
+            >
+              <Ionicons name="sparkles" size={13} color={t.colors.secondary} />
+              <Text style={styles.upgradePlanText}>Upgrade to Pro (₱199/mo)</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -129,13 +137,16 @@ const BusinessSwitcherModal = ({ visible, onClose }) => {
 
       <UpgradeConfirmModal
         visible={upgradeConfirmVisible}
+        reason="Free Plan includes up to 2 shops. Upgrade to KITA-LOG Pro (₱199/mo) for unlimited shops & full AI."
         onCancel={() => setUpgradeConfirmVisible(false)}
         onConfirm={handleUpgradeConfirm}
       />
 
       <UpgradeModal
         visible={upgradeModalVisible}
+        reason="Unlock unlimited shops, full KITA-LOG AI helper, and live cloud sync."
         onClose={() => setUpgradeModalVisible(false)}
+        onUpgraded={() => showToast('Pro Plan activated! You can now add unlimited shops.', 'success')}
       />
 
       <ConfirmDeleteModal
@@ -181,6 +192,8 @@ const styles = StyleSheet.create({
   planStatus: { fontSize: 14, fontFamily: t.typography.bodySemiBold, color: t.colors.dark },
   cancelPlanBtn: { marginTop: 8, paddingVertical: 6, paddingHorizontal: 16, backgroundColor: t.colors.dangerLight, borderRadius: t.radius.pill },
   cancelPlanText: { color: t.colors.danger, fontSize: 13, fontFamily: t.typography.bodySemiBold },
+  upgradePlanBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 8, paddingVertical: 6, paddingHorizontal: 14, backgroundColor: t.colors.secondaryLight, borderRadius: t.radius.pill },
+  upgradePlanText: { color: t.colors.secondary, fontSize: 13, fontFamily: t.typography.bodyBold, fontWeight: '700' },
   addBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: t.colors.primary, borderRadius: t.radius.button, paddingVertical: 14, margin: 16 },
   addBtnText: { color: t.colors.white, fontSize: 16, fontFamily: t.typography.bodySemiBold, fontWeight: '600' },
 });

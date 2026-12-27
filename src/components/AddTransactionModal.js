@@ -18,6 +18,7 @@ import { PAYMENT_METHODS } from '../utils/analyticsUtils';
 import DatePickerModal from './DatePickerModal';
 import CameraBarcodeModal from './CameraBarcodeModal';
 import ReceiptModal from './ReceiptModal';
+import UpgradeModal from './UpgradeModal';
 import Toast from './Toast';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
@@ -42,7 +43,7 @@ const PAYMENT_STATUSES = [
 ];
 
 const AddTransactionModal = ({ visible, onClose, onTransactionAdded }) => {
-  const { user, activeBusiness, activeBusinessId, bumpInventoryVersion } = useAuth();
+  const { user, activeBusiness, activeBusinessId, bumpInventoryVersion, aiQuota, consumeAiQuota } = useAuth();
   const { formatCurrency } = useFormat();
   const [type, setType] = useState('income');
   const [incomeMode, setIncomeMode] = useState('cart'); // 'cart' | 'quick'
@@ -63,6 +64,7 @@ const AddTransactionModal = ({ visible, onClose, onTransactionAdded }) => {
   const [barcodeError, setBarcodeError] = useState('');
   const [scannerVisible, setScannerVisible] = useState(false);
   const [scanningReceipt, setScanningReceipt] = useState(false);
+  const [upgradeVisible, setUpgradeVisible] = useState(false);
   const [receiptData, setReceiptData] = useState(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -183,6 +185,10 @@ const AddTransactionModal = ({ visible, onClose, onTransactionAdded }) => {
   };
 
   const handleReceiptPhotoScan = async (useCamera = false) => {
+    if (!aiQuota?.allowed) {
+      setUpgradeVisible(true);
+      return;
+    }
     try {
       let pickerResult;
       if (useCamera && Platform.OS !== 'web') {
@@ -213,6 +219,7 @@ const AddTransactionModal = ({ visible, onClose, onTransactionAdded }) => {
         mimeType: asset.mimeType || 'image/jpeg',
         businessId: activeBusinessId,
       });
+      await consumeAiQuota?.();
 
       if (scanned.type === 'sale') {
         setType('income');
@@ -942,6 +949,12 @@ const AddTransactionModal = ({ visible, onClose, onTransactionAdded }) => {
         receiptData={receiptData}
         businessInfo={activeBusiness}
       />
+
+      <UpgradeModal
+        visible={upgradeVisible}
+        reason="You've used all 5 free AI credits this month. Upgrade to KITA-LOG Pro (₱199/mo) for unlimited AI receipt & lista scanning!"
+        onClose={() => setUpgradeVisible(false)}
+      />
     </>
   );
 };
@@ -992,7 +1005,7 @@ const styles = StyleSheet.create({
   dueDateBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 8 },
   dueDateText: { fontSize: 12, fontFamily: t.typography.bodySemiBold, color: t.colors.secondary },
   barcodeRow: { flexDirection: 'row', gap: 6, marginBottom: 6, alignItems: 'center' },
-  barcodeInput: { flex: 1, backgroundColor: t.colors.background, borderRadius: t.radius.input, borderWidth: 1.5, borderColor: t.colors.border, paddingHorizontal: 12, paddingVertical: 8, fontSize: 14, fontFamily: t.typography.body, color: t.colors.dark, height: 40 },
+  barcodeInput: { flex: 1, backgroundColor: t.colors.background, borderRadius: t.radius.input, borderWidth: 1.5, borderColor: t.colors.border, paddingHorizontal: 12, paddingVertical: 0, textAlignVertical: 'center', fontSize: 14, fontFamily: t.typography.body, color: t.colors.dark, height: 42 },
   barcodeInputError: { borderColor: t.colors.danger },
   barcodeErrorText: { color: t.colors.danger, fontSize: 12, fontFamily: t.typography.body, marginBottom: 4 },
   barcodeBtn: { backgroundColor: t.colors.primary, borderRadius: t.radius.input, width: 42, height: 40, justifyContent: 'center', alignItems: 'center' },
@@ -1029,7 +1042,7 @@ const styles = StyleSheet.create({
   quickAmountText: { fontSize: 12, fontFamily: t.typography.bodySemiBold, fontWeight: '600', color: t.colors.primary },
   inputGroup: { marginBottom: 10 },
   label: { fontSize: 12, fontFamily: t.typography.bodyBold, fontWeight: '700', color: t.colors.medium, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 },
-  input: { backgroundColor: t.colors.surface, borderRadius: t.radius.input, borderWidth: 1.5, borderColor: t.colors.border, paddingHorizontal: 12, paddingVertical: 9, fontSize: 14, fontFamily: t.typography.body, color: t.colors.dark, height: 42 },
+  input: { backgroundColor: t.colors.surface, borderRadius: t.radius.input, borderWidth: 1.5, borderColor: t.colors.border, paddingHorizontal: 12, paddingVertical: 0, textAlignVertical: 'center', fontSize: 14, fontFamily: t.typography.body, color: t.colors.dark, height: 44 },
   bottomButtons: { marginTop: 6 },
   saveBtn: { backgroundColor: t.colors.primary, borderRadius: t.radius.button, paddingVertical: 13, alignItems: 'center', marginBottom: 6 },
   saveText: { color: t.colors.white, fontSize: 15, fontFamily: t.typography.bodySemiBold, fontWeight: '600' },

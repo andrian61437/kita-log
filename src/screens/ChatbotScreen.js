@@ -18,6 +18,7 @@ import { useAuth } from '../context/AuthContext';
 import { sendChatMessage } from '../services/geminiService';
 import { deleteDocument, getDocuments } from '../services/firestoreService';
 import { t } from '../styles/designSystem';
+import UpgradeModal from '../components/UpgradeModal';
 
 const QUICK_PROMPTS = [
   'How is my profit this month?',
@@ -33,12 +34,13 @@ const WELCOME_MESSAGE = {
 
 const ChatbotScreen = ({ onClose, navigation }) => {
   const insets = useSafeAreaInsets();
-  const { user, activeBusiness, activeBusinessId } = useAuth();
+  const { user, activeBusiness, activeBusinessId, unlocked, aiQuota, consumeAiQuota } = useAuth();
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [chatId, setChatId] = useState(null);
   const [loadingHistory, setLoadingHistory] = useState(true);
+  const [upgradeVisible, setUpgradeVisible] = useState(false);
   const flatListRef = useRef(null);
 
   const handleClose = () => {
@@ -90,6 +92,11 @@ const ChatbotScreen = ({ onClose, navigation }) => {
     const textToSend = (typeof overrideText === 'string' ? overrideText : input).trim();
     if (!textToSend || loading) return;
 
+    if (!aiQuota.allowed) {
+      setUpgradeVisible(true);
+      return;
+    }
+
     setInput('');
     setLoading(true);
 
@@ -102,6 +109,7 @@ const ChatbotScreen = ({ onClose, navigation }) => {
 
     try {
       const result = await sendChatMessage(textToSend, chatId, activeBusinessId);
+      await consumeAiQuota();
 
       if (result?.chatId && !chatId) {
         setChatId(result.chatId);
@@ -172,7 +180,11 @@ const ChatbotScreen = ({ onClose, navigation }) => {
   }
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top }]}>
+    <KeyboardAvoidingView
+      style={[styles.container, { paddingTop: insets.top }]}
+      behavior={Platform.OS === 'web' ? undefined : 'padding'}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
+    >
       <StatusBar barStyle="dark-content" backgroundColor={t.colors.surface} />
 
       <View style={styles.header}>
@@ -190,9 +202,32 @@ const ChatbotScreen = ({ onClose, navigation }) => {
             ) : null}
           </View>
         </View>
-        <TouchableOpacity style={styles.clearBtn} onPress={handleClearChat}>
-          <Ionicons name="refresh-outline" size={20} color={t.colors.medium} />
-        </TouchableOpacity>
+        <View style={styles.headerRightActions}>
+          <TouchableOpacity
+            style={[styles.quotaPill, unlocked && styles.quotaPillPro]}
+            onPress={() => {
+              if (!unlocked) setUpgradeVisible(true);
+            }}
+            activeOpacity={0.8}
+          >
+            <Ionicons
+              name={unlocked ? 'sparkles' : 'flash-outline'}
+              size={12}
+              color={unlocked ? t.colors.secondary : t.colors.primary}
+            />
+            <Text
+              style={[
+                styles.quotaPillText,
+                { color: unlocked ? t.colors.secondary : t.colors.primary },
+              ]}
+            >
+              {unlocked ? 'PRO • ∞' : `${aiQuota.remaining}/${aiQuota.limit} Free`}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.clearBtn} onPress={handleClearChat}>
+            <Ionicons name="refresh-outline" size={20} color={t.colors.medium} />
+          </TouchableOpacity>
+        </View>
       </View>
 
       <FlatList
@@ -202,15 +237,13 @@ const ChatbotScreen = ({ onClose, navigation }) => {
         keyExtractor={(_, index) => index.toString()}
         contentContainerStyle={styles.messageList}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
         onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: true })}
       />
 
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
-      >
+      <View style={styles.composerWrapper}>
         <View style={styles.promptStrip}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             <View style={styles.promptRow}>
               {QUICK_PROMPTS.map((q) => (
                 <TouchableOpacity
@@ -240,8 +273,16 @@ const ChatbotScreen = ({ onClose, navigation }) => {
             value={input}
             onChangeText={setInput}
             onSubmitEditing={() => sendMessage()}
+            onKeyPress={(e) => {
+              if (Platform.OS === 'web' && e.nativeEvent?.key === 'Enter' && !e.nativeEvent?.shiftKey) {
+                e.preventDefault?.();
+                sendMessage();
+              }
+            }}
             returnKeyType="send"
+            blurOnSubmit={false}
             multiline
+            textAlignVertical="center"
             maxLength={500}
           />
           <TouchableOpacity
@@ -256,8 +297,14 @@ const ChatbotScreen = ({ onClose, navigation }) => {
             )}
           </TouchableOpacity>
         </View>
-      </KeyboardAvoidingView>
-    </View>
+      </View>
+
+      <UpgradeModal
+        visible={upgradeVisible}
+        reason={`You have ${aiQuota.remaining} of ${aiQuota.limit || 5} free AI uses left this month. Upgrade to KITA-LOG Pro (₱199/mo) for unlimited AI advice & receipt scanning!`}
+        onClose={() => setUpgradeVisible(false)}
+      />
+    </KeyboardAvoidingView>
   );
 };
 
@@ -271,7 +318,11 @@ const styles = StyleSheet.create({
   avatar: { width: 32, height: 32, borderRadius: 16, backgroundColor: t.colors.primary, justifyContent: 'center', alignItems: 'center' },
   headerTitle: { fontSize: 17, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.dark },
   headerBizSub: { fontSize: 11, fontFamily: t.typography.bodyMedium, color: t.colors.medium },
-  clearBtn: { width: 44, height: 44, justifyContent: 'center', alignItems: 'flex-end' },
+  headerRightActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  quotaPill: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: t.colors.primaryLight, paddingHorizontal: 9, paddingVertical: 4, borderRadius: t.radius.pill },
+  quotaPillPro: { backgroundColor: t.colors.secondaryLight },
+  quotaPillText: { fontSize: 11, fontFamily: t.typography.bodyBold, fontWeight: '700' },
+  clearBtn: { width: 34, height: 44, justifyContent: 'center', alignItems: 'flex-end' },
   messageList: { padding: t.spacing.lg, paddingBottom: t.spacing.xl, flexGrow: 1 },
   messageRow: { marginBottom: t.spacing.md },
   userRow: { alignItems: 'flex-end' },
@@ -283,12 +334,13 @@ const styles = StyleSheet.create({
   userText: { color: t.colors.white },
   assistantText: { color: t.colors.dark },
   messageTime: { fontSize: 10, fontFamily: t.typography.body, color: t.colors.medium, marginTop: 4, alignSelf: 'flex-end' },
+  composerWrapper: { backgroundColor: t.colors.surface },
   promptStrip: { backgroundColor: t.colors.surface, paddingHorizontal: t.spacing.md, paddingTop: 8 },
   promptRow: { flexDirection: 'row', gap: 8 },
   promptChip: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: t.colors.primaryLight, borderRadius: t.radius.pill, paddingHorizontal: 12, paddingVertical: 6 },
   promptChipText: { fontSize: 12, fontFamily: t.typography.bodySemiBold, color: t.colors.primary },
-  inputContainer: { flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: t.spacing.lg, paddingTop: t.spacing.sm, backgroundColor: t.colors.surface, borderTopWidth: 1, borderTopColor: t.colors.border, gap: t.spacing.md },
-  input: { flex: 1, backgroundColor: t.colors.background, borderRadius: t.radius.input, borderWidth: 1.5, borderColor: t.colors.border, paddingHorizontal: t.spacing.lg, paddingTop: 12, paddingBottom: 12, fontSize: 15, fontFamily: t.typography.body, color: t.colors.dark, maxHeight: 100, minHeight: 44 },
+  inputContainer: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: t.spacing.lg, paddingTop: t.spacing.sm, backgroundColor: t.colors.surface, borderTopWidth: 1, borderTopColor: t.colors.border, gap: t.spacing.md },
+  input: { flex: 1, backgroundColor: t.colors.background, borderRadius: t.radius.input, borderWidth: 1.5, borderColor: t.colors.border, paddingHorizontal: t.spacing.md, paddingTop: 10, paddingBottom: 10, fontSize: 15, lineHeight: 20, fontFamily: t.typography.body, color: t.colors.dark, includeFontPadding: false, maxHeight: 120, minHeight: 46 },
   sendBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: t.colors.primary, justifyContent: 'center', alignItems: 'center', ...t.shadows.md },
   sendBtnDisabled: { backgroundColor: t.colors.medium, opacity: 0.5 },
 });

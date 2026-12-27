@@ -112,7 +112,7 @@ const styles = StyleSheet.create({
   content: { padding: t.spacing.xl },
   inputGroup: { marginBottom: t.spacing.lg },
   label: { fontSize: 12, fontFamily: t.typography.bodyBold, fontWeight: '700', color: t.colors.medium, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: t.spacing.sm },
-  input: { backgroundColor: t.colors.surface, borderRadius: t.radius.input, borderWidth: 1.5, borderColor: t.colors.border, paddingHorizontal: t.spacing.lg, paddingVertical: 14, fontSize: 16, fontFamily: t.typography.body, color: t.colors.dark, height: 52 },
+  input: { backgroundColor: t.colors.surface, borderRadius: t.radius.input, borderWidth: 1.5, borderColor: t.colors.border, paddingHorizontal: t.spacing.lg, paddingVertical: 0, textAlignVertical: 'center', fontSize: 15, fontFamily: t.typography.body, color: t.colors.dark, height: 50 },
   inputDisabled: { backgroundColor: t.colors.background, color: t.colors.medium },
   saveBtn: { backgroundColor: t.colors.primary, borderRadius: t.radius.button, height: 52, alignItems: 'center', justifyContent: 'center', marginTop: t.spacing.lg },
   saveText: { color: t.colors.white, fontSize: 16, fontFamily: t.typography.bodySemiBold },

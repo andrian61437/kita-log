@@ -24,6 +24,12 @@ import { auth, authAPI, db } from '../../firebase';
 import { DEMO_ACCOUNT, getSampleInventory, getSampleTransactions } from '../utils/sampleData';
 import { clearOfflineCacheAndQueue } from '../services/syncService';
 import { getAppFunctions } from '../services/geminiService';
+import {
+  createSubscriptionReceipt,
+  evaluateAiQuota,
+  evaluateBusinessQuota,
+  getYearMonthKey,
+} from '../utils/subscriptionUtils';
 import { useLoading } from './LoadingContext';
 
 const AuthContext = createContext({});
@@ -31,6 +37,8 @@ export const useAuth = () => useContext(AuthContext);
 
 const ACTIVE_BUSINESS_KEY = '@kita_log_active_business';
 const DEMO_UNLOCK_PREFIX = '@kita_log_spark_demo_unlocked_';
+const SUBSCRIPTION_META_PREFIX = '@kita_log_subscription_meta_';
+const AI_USAGE_PREFIX = '@kita_log_ai_usage_';
 
 const DEFAULT_SETTINGS = {
   currency_symbol: '₱',
@@ -68,6 +76,8 @@ export const AuthProvider = ({ children }) => {
   const [activeBusinessId, setActiveBusinessId] = useState(null);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [unlocked, setUnlocked] = useState(false);
+  const [subscriptionMeta, setSubscriptionMeta] = useState(null);
+  const [aiUsageRecord, setAiUsageRecord] = useState(null);
   const [showAddBusinessModal, setShowAddBusinessModal] = useState(false);
   const [loading, setLoading] = useState(true);
   const [inventoryVersion, setInventoryVersion] = useState(0);
@@ -84,6 +94,38 @@ export const AuthProvider = ({ children }) => {
     return bizList;
   }, []);
 
+  const loadLocalPlanState = useCallback(async (uid, isUnlocked) => {
+    try {
+      const [rawMeta, rawAi] = await Promise.all([
+        AsyncStorage.getItem(SUBSCRIPTION_META_PREFIX + uid).catch(() => null),
+        AsyncStorage.getItem(AI_USAGE_PREFIX + uid).catch(() => null),
+      ]);
+      if (rawAi) {
+        try {
+          setAiUsageRecord(JSON.parse(rawAi));
+        } catch {
+          setAiUsageRecord(null);
+        }
+      } else {
+        setAiUsageRecord(null);
+      }
+
+      if (isUnlocked) {
+        if (rawMeta) {
+          try {
+            setSubscriptionMeta(JSON.parse(rawMeta));
+            return;
+          } catch {}
+        }
+        setSubscriptionMeta(createSubscriptionReceipt({ provider: 'GCash' }));
+      } else {
+        setSubscriptionMeta(null);
+      }
+    } catch {
+      setSubscriptionMeta(isUnlocked ? createSubscriptionReceipt({ provider: 'GCash' }) : null);
+    }
+  }, []);
+
   const fetchSettings = useCallback(async (uid) => {
     try {
       const settingsDoc = await getDoc(doc(db, 'user_settings', uid));
@@ -94,12 +136,14 @@ export const AuthProvider = ({ children }) => {
         const merged = { ...DEFAULT_SETTINGS, ...data, business_limit_unlocked: isUnlocked };
         setSettings(merged);
         setUnlocked(isUnlocked);
+        await loadLocalPlanState(uid, isUnlocked);
         return merged;
       }
       if (localDemo === 'true') {
         const demoSettings = { ...DEFAULT_SETTINGS, business_limit_unlocked: true };
         setSettings(demoSettings);
         setUnlocked(true);
+        await loadLocalPlanState(uid, true);
         return demoSettings;
       }
     } catch (e) {
@@ -107,8 +151,9 @@ export const AuthProvider = ({ children }) => {
     }
     setSettings(DEFAULT_SETTINGS);
     setUnlocked(false);
+    await loadLocalPlanState(uid, false);
     return DEFAULT_SETTINGS;
-  }, []);
+  }, [loadLocalPlanState]);
 
   const loadActiveBusiness = useCallback(
     async (uid) => {
@@ -156,6 +201,8 @@ export const AuthProvider = ({ children }) => {
         setActiveBusinessId(null);
         setSettings(DEFAULT_SETTINGS);
         setUnlocked(false);
+        setSubscriptionMeta(null);
+        setAiUsageRecord(null);
         setShowAddBusinessModal(false);
       }
       setLoading(false);
@@ -426,20 +473,44 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const unlockUnlimited = async (paymentReference = null) => {
+  const unlockUnlimited = async (optionsOrRef = null) => {
     const currentUser = auth.currentUser;
-    if (!currentUser) return;
-    showLoading('Verifying subscription...');
+    if (!currentUser) return null;
+
+    const opts =
+      optionsOrRef && typeof optionsOrRef === 'object'
+        ? optionsOrRef
+        : { provider: 'GCash', mobile: '09171234567', paymentReference: optionsOrRef };
+
+    const receipt = createSubscriptionReceipt({
+      provider: opts.provider || 'GCash',
+      mobile: opts.mobile || '09171234567',
+      reference: opts.paymentReference || null,
+    });
+
+    showLoading(`Processing ${receipt.provider} payment...`);
     try {
+      await AsyncStorage.setItem(
+        SUBSCRIPTION_META_PREFIX + currentUser.uid,
+        JSON.stringify(receipt)
+      ).catch(() => {});
+      await AsyncStorage.setItem(DEMO_UNLOCK_PREFIX + currentUser.uid, 'true').catch(() => {});
+
       try {
         const fn = httpsCallable(getAppFunctions(), 'updateSubscriptionPlan');
-        await fn({ action: 'unlock', paymentReference });
+        await fn({
+          action: 'unlock',
+          provider: receipt.provider,
+          paymentReference: receipt.reference,
+        });
       } catch {
-        // Spark Plan Demo fallback when Cloud Functions are not deployed
-        await AsyncStorage.setItem(DEMO_UNLOCK_PREFIX + currentUser.uid, 'true');
+        // Spark Plan Demo fallback already persisted above
       }
+
       setUnlocked(true);
+      setSubscriptionMeta(receipt);
       setSettings((prev) => ({ ...prev, business_limit_unlocked: true }));
+      return receipt;
     } finally {
       hideLoading();
     }
@@ -448,20 +519,42 @@ export const AuthProvider = ({ children }) => {
   const cancelPlan = async () => {
     const currentUser = auth.currentUser;
     if (!currentUser) return;
-    showLoading('Cancelling plan...');
+    showLoading('Cancelling Pro plan...');
     try {
+      await AsyncStorage.removeItem(DEMO_UNLOCK_PREFIX + currentUser.uid).catch(() => {});
+      await AsyncStorage.removeItem(SUBSCRIPTION_META_PREFIX + currentUser.uid).catch(() => {});
       try {
         const fn = httpsCallable(getAppFunctions(), 'updateSubscriptionPlan');
         await fn({ action: 'cancel' });
       } catch {
-        await AsyncStorage.removeItem(DEMO_UNLOCK_PREFIX + currentUser.uid);
+        // Spark Plan Demo fallback already cleared above
       }
       setUnlocked(false);
+      setSubscriptionMeta(null);
       setSettings((prev) => ({ ...prev, business_limit_unlocked: false }));
     } finally {
       hideLoading();
     }
   };
+
+  const consumeAiQuota = useCallback(async () => {
+    const current = evaluateAiQuota({ unlocked, usageRecord: aiUsageRecord });
+    if (!current.allowed) {
+      return current;
+    }
+    const nextRecord = {
+      month: getYearMonthKey(),
+      count: current.used + 1,
+    };
+    setAiUsageRecord(nextRecord);
+    const uid = auth.currentUser?.uid || user?.uid;
+    if (uid) {
+      await AsyncStorage.setItem(AI_USAGE_PREFIX + uid, JSON.stringify(nextRecord)).catch(
+        () => {}
+      );
+    }
+    return evaluateAiQuota({ unlocked, usageRecord: nextRecord });
+  }, [unlocked, aiUsageRecord, user]);
 
   const openAddBusinessModal = () => setShowAddBusinessModal(true);
   const closeAddBusinessModal = () => setShowAddBusinessModal(false);
@@ -472,6 +565,8 @@ export const AuthProvider = ({ children }) => {
   };
 
   const activeBusiness = businesses.find((b) => b.id === activeBusinessId) || null;
+  const aiQuota = evaluateAiQuota({ unlocked, usageRecord: aiUsageRecord });
+  const businessQuota = evaluateBusinessQuota({ unlocked, currentCount: businesses.length });
 
   const value = {
     user,
@@ -480,6 +575,10 @@ export const AuthProvider = ({ children }) => {
     activeBusinessId,
     settings,
     unlocked,
+    subscriptionMeta,
+    aiQuota,
+    businessQuota,
+    consumeAiQuota,
     showAddBusinessModal,
     loading,
     inventoryVersion,

@@ -13,6 +13,18 @@ import {
   computeWalletBreakdown,
   computeProfitAndProductAnalytics,
 } from '../src/utils/analyticsUtils.js';
+import {
+  FREE_MAX_BUSINESSES,
+  FREE_MONTHLY_AI_LIMIT,
+  PRO_MONTHLY_PRICE_PHP,
+  normalizePhMobile,
+  isValidPhMobile,
+  maskPhMobile,
+  evaluateAiQuota,
+  evaluateBusinessQuota,
+  createSubscriptionReceipt,
+  buildReferralShareMessage,
+} from '../src/utils/subscriptionUtils.js';
 
 function loadExportEscapers() {
   const src = fs.readFileSync(path.resolve('src/utils/exportUtils.js'), 'utf8');
@@ -173,4 +185,56 @@ test('syncService & security rules: queue ID integrity and new utang/restock fie
   assert.match(rules, /'balance_due'/);
   assert.match(rules, /'restock_item_id'/);
   assert.match(rules, /'total_cost'/);
+});
+
+test('subscriptionUtils: Free vs Pro (₱199/mo) business and monthly AI quotas + calendar reset', () => {
+  assert.equal(FREE_MAX_BUSINESSES, 2);
+  assert.equal(FREE_MONTHLY_AI_LIMIT, 5);
+  assert.equal(PRO_MONTHLY_PRICE_PHP, 199);
+
+  // Shop quota: Free caps at 2, Pro is unlimited
+  assert.equal(evaluateBusinessQuota({ unlocked: false, currentCount: 1 }).allowed, true);
+  assert.equal(evaluateBusinessQuota({ unlocked: false, currentCount: 2 }).allowed, false);
+  assert.equal(evaluateBusinessQuota({ unlocked: true, currentCount: 12 }).allowed, true);
+
+  // Monthly AI quota: 5 free uses in Dec 2026, blocked on 6th, resets in Jan 2027, unlimited on Pro
+  const dec = new Date(2026, 11, 27, 10, 0, 0);
+  const jan = new Date(2027, 0, 2, 9, 0, 0);
+  const q4 = evaluateAiQuota({ unlocked: false, usageRecord: { month: '2026-12', count: 4 }, now: dec });
+  assert.equal(q4.allowed, true);
+  assert.equal(q4.remaining, 1);
+
+  const q5 = evaluateAiQuota({ unlocked: false, usageRecord: { month: '2026-12', count: 5 }, now: dec });
+  assert.equal(q5.allowed, false);
+  assert.equal(q5.remaining, 0);
+
+  // Next calendar month automatically resets Free quota back to 5 remaining
+  const qJan = evaluateAiQuota({ unlocked: false, usageRecord: { month: '2026-12', count: 5 }, now: jan });
+  assert.equal(qJan.allowed, true);
+  assert.equal(qJan.used, 0);
+  assert.equal(qJan.remaining, 5);
+
+  // Pro plan bypasses monthly cap
+  const qPro = evaluateAiQuota({ unlocked: true, usageRecord: { month: '2026-12', count: 42 }, now: dec });
+  assert.equal(qPro.allowed, true);
+  assert.equal(qPro.remaining, Infinity);
+});
+
+test('subscriptionUtils: GCash/Maya PH mobile normalization, receipt generation & referral copy', () => {
+  assert.equal(normalizePhMobile('0917 123 4567'), '09171234567');
+  assert.equal(normalizePhMobile('+63 918-555-9988'), '09185559988');
+  assert.equal(isValidPhMobile('12345'), false);
+  assert.equal(maskPhMobile('09171234567'), '0917 ••• 4567');
+
+  const now = new Date(2026, 11, 27, 14, 0, 0);
+  const receipt = createSubscriptionReceipt({ provider: 'Maya', mobile: '+639171234567', now });
+  assert.equal(receipt.plan, 'pro');
+  assert.equal(receipt.price_php, 199);
+  assert.equal(receipt.provider, 'Maya');
+  assert.equal(receipt.masked_mobile, '0917 ••• 4567');
+  assert.match(receipt.reference, /^MAYA-20261227-\d{6}$/);
+
+  const shareText = buildReferralShareMessage({ storeName: 'Falcon Store' });
+  assert.match(shareText, /Falcon Store/);
+  assert.match(shareText, /https:\/\/kita-log\.web\.app/);
 });

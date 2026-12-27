@@ -31,7 +31,7 @@ const ProfileScreen = ({
   onNotificationsPress,
 }) => {
   const insets = useSafeAreaInsets();
-  const { user, logout } = useAuth();
+  const { user, unlocked, aiQuota, logout } = useAuth();
   const [helpModalVisible, setHelpModalVisible] = useState(false);
 
   const handleClose = () => {
@@ -40,6 +40,15 @@ const ProfileScreen = ({
   };
 
   const menuItems = [
+    {
+      icon: 'diamond-outline',
+      label: 'Plan & Billing',
+      subtitle: unlocked
+        ? 'Pro Plan Active (₱199/mo)'
+        : `Free Plan • ${aiQuota.remaining}/5 AI left`,
+      action: () => navigation?.navigate?.('Subscription'),
+      color: '#F97316',
+    },
     {
       icon: 'person-outline',
       label: 'Personal Info',
@@ -148,6 +157,25 @@ const ProfileScreen = ({
                 <Text style={styles.companyText}>{user.company_name}</Text>
               </View>
             ) : null}
+            <TouchableOpacity
+              style={[styles.planBadge, unlocked ? styles.planBadgePro : styles.planBadgeFree]}
+              onPress={() => navigation?.navigate?.('Subscription')}
+              activeOpacity={0.8}
+            >
+              <Ionicons
+                name={unlocked ? 'sparkles' : 'rocket-outline'}
+                size={13}
+                color={unlocked ? t.colors.secondary : t.colors.primary}
+              />
+              <Text
+                style={[
+                  styles.planBadgeText,
+                  { color: unlocked ? t.colors.secondary : t.colors.primary },
+                ]}
+              >
+                {unlocked ? 'PRO PLAN • ₱199/mo' : 'FREE PLAN • Upgrade to Pro (₱199/mo)'}
+              </Text>
+            </TouchableOpacity>
           </View>
 
           <View style={styles.menuGrid}>
@@ -179,7 +207,7 @@ const ProfileScreen = ({
             <Text style={styles.logoutText}>Logout</Text>
           </PressableScale>
 
-          <Text style={styles.versionText}>KITA-LOG v1.0.0</Text>
+          <Text style={styles.versionText}>KITA-LOG v1.0.1</Text>
         </FadeInView>
       </ScrollView>
 
@@ -220,6 +248,10 @@ const styles = StyleSheet.create({
   userEmail: { fontSize: 14, fontFamily: t.typography.body, color: t.colors.medium, marginBottom: t.spacing.sm },
   companyBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: t.colors.primaryLight, paddingHorizontal: t.spacing.md, paddingVertical: 4, borderRadius: t.radius.pill },
   companyText: { fontSize: 13, fontFamily: t.typography.bodyMedium, color: t.colors.primary },
+  planBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10, paddingHorizontal: 14, paddingVertical: 6, borderRadius: t.radius.pill },
+  planBadgeFree: { backgroundColor: t.colors.primaryLight },
+  planBadgePro: { backgroundColor: t.colors.secondaryLight },
+  planBadgeText: { fontSize: 12, fontFamily: t.typography.bodyBold, fontWeight: '700' },
   menuGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: t.spacing.md, marginBottom: t.spacing.xl },
   menuCard: { flex: 1, minWidth: (SCREEN_WIDTH - 48 - t.spacing.md) / 2, backgroundColor: t.colors.surface, borderRadius: 16, borderWidth: 1, borderColor: t.colors.border, padding: t.spacing.lg, ...t.shadows.sm, position: 'relative' },
   menuIcon: { width: 44, height: 44, borderRadius: 12, justifyContent: 'center', alignItems: 'center', marginBottom: t.spacing.sm },
