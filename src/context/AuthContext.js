@@ -21,7 +21,6 @@ import {
 import { httpsCallable } from 'firebase/functions';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { auth, authAPI, db } from '../../firebase';
-import { DEMO_ACCOUNT, getSampleInventory, getSampleTransactions } from '../utils/sampleData';
 import { clearOfflineCacheAndQueue } from '../services/syncService';
 import { getAppFunctions } from '../services/geminiService';
 import {
@@ -30,6 +29,10 @@ import {
   evaluateBusinessQuota,
   getYearMonthKey,
 } from '../utils/subscriptionUtils';
+import {
+  DEFAULT_PROFILE_CUSTOMIZATION,
+  sanitizeProfileCustomization,
+} from '../utils/profileUtils';
 import { useLoading } from './LoadingContext';
 
 const AuthContext = createContext({});
@@ -39,6 +42,7 @@ const ACTIVE_BUSINESS_KEY = '@kita_log_active_business';
 const DEMO_UNLOCK_PREFIX = '@kita_log_spark_demo_unlocked_';
 const SUBSCRIPTION_META_PREFIX = '@kita_log_subscription_meta_';
 const AI_USAGE_PREFIX = '@kita_log_ai_usage_';
+const PROFILE_CUSTOM_PREFIX = '@kita_log_profile_custom_';
 
 const DEFAULT_SETTINGS = {
   currency_symbol: '₱',
@@ -47,26 +51,6 @@ const DEFAULT_SETTINGS = {
   notification_token: null,
   avatar_color: '#2563EB',
   business_limit_unlocked: false,
-};
-
-const seedBusinessData = async (businessId, businessType) => {
-  try {
-    const inventoryItems = getSampleInventory(businessType);
-    const transactions = getSampleTransactions(businessId);
-    const batch = writeBatch(db);
-    const nowIso = new Date().toISOString();
-    for (const item of inventoryItems) {
-      const ref = doc(collection(db, 'inventory'));
-      batch.set(ref, { ...item, business_id: businessId, created_at: nowIso });
-    }
-    for (const tx of transactions) {
-      const ref = doc(collection(db, 'transactions'));
-      batch.set(ref, tx);
-    }
-    await batch.commit();
-  } catch (e) {
-    console.warn('Seeding error (business still created):', e);
-  }
 };
 
 export const AuthProvider = ({ children }) => {
@@ -78,6 +62,9 @@ export const AuthProvider = ({ children }) => {
   const [unlocked, setUnlocked] = useState(false);
   const [subscriptionMeta, setSubscriptionMeta] = useState(null);
   const [aiUsageRecord, setAiUsageRecord] = useState(null);
+  const [profileCustomization, setProfileCustomization] = useState(
+    DEFAULT_PROFILE_CUSTOMIZATION
+  );
   const [showAddBusinessModal, setShowAddBusinessModal] = useState(false);
   const [loading, setLoading] = useState(true);
   const [inventoryVersion, setInventoryVersion] = useState(0);
@@ -96,9 +83,10 @@ export const AuthProvider = ({ children }) => {
 
   const loadLocalPlanState = useCallback(async (uid, isUnlocked) => {
     try {
-      const [rawMeta, rawAi] = await Promise.all([
+      const [rawMeta, rawAi, rawProfile] = await Promise.all([
         AsyncStorage.getItem(SUBSCRIPTION_META_PREFIX + uid).catch(() => null),
         AsyncStorage.getItem(AI_USAGE_PREFIX + uid).catch(() => null),
+        AsyncStorage.getItem(PROFILE_CUSTOM_PREFIX + uid).catch(() => null),
       ]);
       if (rawAi) {
         try {
@@ -108,6 +96,16 @@ export const AuthProvider = ({ children }) => {
         }
       } else {
         setAiUsageRecord(null);
+      }
+
+      if (rawProfile) {
+        try {
+          setProfileCustomization(sanitizeProfileCustomization(JSON.parse(rawProfile)));
+        } catch {
+          setProfileCustomization(DEFAULT_PROFILE_CUSTOMIZATION);
+        }
+      } else {
+        setProfileCustomization(DEFAULT_PROFILE_CUSTOMIZATION);
       }
 
       if (isUnlocked) {
@@ -203,6 +201,7 @@ export const AuthProvider = ({ children }) => {
         setUnlocked(false);
         setSubscriptionMeta(null);
         setAiUsageRecord(null);
+        setProfileCustomization(DEFAULT_PROFILE_CUSTOMIZATION);
         setShowAddBusinessModal(false);
       }
       setLoading(false);
@@ -256,71 +255,6 @@ export const AuthProvider = ({ children }) => {
       await signInWithEmailAndPassword(auth, email, password);
     } catch (e) {
       console.error('Login error:', e);
-      throw e;
-    } finally {
-      hideLoading();
-    }
-  };
-
-  const loginDemo = async () => {
-    showLoading('Opening Demo Account...');
-    try {
-      await authAPI.setWebRememberMe(true);
-      let credential;
-      let createdFresh = false;
-      try {
-        credential = await signInWithEmailAndPassword(
-          auth,
-          DEMO_ACCOUNT.email,
-          DEMO_ACCOUNT.password
-        );
-      } catch (signInErr) {
-        if (
-          signInErr?.code === 'auth/user-not-found' ||
-          signInErr?.code === 'auth/invalid-credential'
-        ) {
-          credential = await createUserWithEmailAndPassword(
-            auth,
-            DEMO_ACCOUNT.email,
-            DEMO_ACCOUNT.password
-          );
-          createdFresh = true;
-        } else {
-          throw signInErr;
-        }
-      }
-
-      const uid = credential.user.uid;
-      const nowIso = new Date().toISOString();
-      if (createdFresh) {
-        const userProfile = {
-          username: DEMO_ACCOUNT.username,
-          email: DEMO_ACCOUNT.email,
-          company_name: DEMO_ACCOUNT.companyName,
-          created_at: nowIso,
-        };
-        await setDoc(doc(db, 'users', uid), userProfile);
-        setUser({ uid, ...userProfile });
-      }
-
-      const existingBiz = await fetchBusinesses(uid);
-      if (existingBiz.length === 0) {
-        const bizDoc = await addDoc(collection(db, 'businesses'), {
-          business_name: DEMO_ACCOUNT.companyName,
-          business_type: DEMO_ACCOUNT.businessType,
-          owner_uid: uid,
-          currency_symbol: DEFAULT_SETTINGS.currency_symbol,
-          date_format: DEFAULT_SETTINGS.date_format,
-          created_at: nowIso,
-        });
-        await seedBusinessData(bizDoc.id, DEMO_ACCOUNT.businessType);
-        await fetchBusinesses(uid);
-        setActiveBusinessId(bizDoc.id);
-        await AsyncStorage.setItem(ACTIVE_BUSINESS_KEY, bizDoc.id).catch(() => {});
-      }
-      setShowAddBusinessModal(false);
-    } catch (e) {
-      console.error('Demo login error:', e);
       throw e;
     } finally {
       hideLoading();
@@ -556,6 +490,24 @@ export const AuthProvider = ({ children }) => {
     return evaluateAiQuota({ unlocked, usageRecord: nextRecord });
   }, [unlocked, aiUsageRecord, user]);
 
+  const updateProfileCustomization = useCallback(
+    async (partial) => {
+      const uid = auth.currentUser?.uid || user?.uid;
+      const merged = sanitizeProfileCustomization({
+        ...profileCustomization,
+        ...(partial || {}),
+      });
+      setProfileCustomization(merged);
+      if (uid) {
+        await AsyncStorage.setItem(PROFILE_CUSTOM_PREFIX + uid, JSON.stringify(merged)).catch(
+          () => {}
+        );
+      }
+      return merged;
+    },
+    [profileCustomization, user]
+  );
+
   const openAddBusinessModal = () => setShowAddBusinessModal(true);
   const closeAddBusinessModal = () => setShowAddBusinessModal(false);
 
@@ -579,13 +531,14 @@ export const AuthProvider = ({ children }) => {
     aiQuota,
     businessQuota,
     consumeAiQuota,
+    profileCustomization,
+    updateProfileCustomization,
     showAddBusinessModal,
     loading,
     inventoryVersion,
     bumpInventoryVersion,
     register,
     login,
-    loginDemo,
     logout,
     updateUserProfile,
     updateSettings,

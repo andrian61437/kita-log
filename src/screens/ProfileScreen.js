@@ -15,6 +15,7 @@ import { t } from '../styles/designSystem';
 import PressableScale from '../components/PressableScale';
 import FadeInView from '../components/FadeInView';
 import Modal from '../components/Modal';
+import UserAvatar from '../components/UserAvatar';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -31,7 +32,7 @@ const ProfileScreen = ({
   onNotificationsPress,
 }) => {
   const insets = useSafeAreaInsets();
-  const { user, unlocked, aiQuota, logout } = useAuth();
+  const { user, settings, profileCustomization, unlocked, aiQuota, logout } = useAuth();
   const [helpModalVisible, setHelpModalVisible] = useState(false);
 
   const handleClose = () => {
@@ -51,8 +52,8 @@ const ProfileScreen = ({
     },
     {
       icon: 'person-outline',
-      label: 'Personal Info',
-      subtitle: 'Name, email, company',
+      label: 'Customize Profile',
+      subtitle: 'Photo, color, role & bio',
       action: onPersonalPress || (() => navigation?.navigate?.('PersonalInfo')),
       color: t.colors.primary,
     },
@@ -121,7 +122,7 @@ const ProfileScreen = ({
     },
   ];
 
-  const userInitial = user?.username?.charAt(0)?.toUpperCase() || 'U';
+  const openPersonalInfo = onPersonalPress || (() => navigation?.navigate?.('PersonalInfo'));
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
@@ -141,22 +142,48 @@ const ProfileScreen = ({
       >
         <FadeInView>
           <View style={styles.userCard}>
-            <View style={styles.avatarContainer}>
-              <View style={styles.avatar}>
-                <Text style={styles.avatarText}>{userInitial}</Text>
+            <TouchableOpacity
+              style={styles.avatarContainer}
+              onPress={openPersonalInfo}
+              activeOpacity={0.8}
+              accessibilityLabel="Customize profile photo and avatar color"
+            >
+              <UserAvatar
+                photoUri={profileCustomization?.photo_uri}
+                color={settings?.avatar_color || t.colors.primary}
+                username={user?.username}
+                email={user?.email}
+                size={84}
+                style={styles.avatarShadow}
+              />
+              <View style={styles.avatarEditBadge}>
+                <Ionicons name="camera" size={13} color={t.colors.white} />
               </View>
-              <View style={styles.avatarBadge}>
-                <Ionicons name="checkmark" size={12} color={t.colors.white} />
-              </View>
-            </View>
+            </TouchableOpacity>
+
             <Text style={styles.userName}>{user?.username || 'User'}</Text>
             <Text style={styles.userEmail}>{user?.email || ''}</Text>
-            {user?.company_name ? (
-              <View style={styles.companyBadge}>
-                <Ionicons name="business-outline" size={14} color={t.colors.primary} />
-                <Text style={styles.companyText}>{user.company_name}</Text>
-              </View>
+
+            {profileCustomization?.bio ? (
+              <Text style={styles.userBio}>{profileCustomization.bio}</Text>
             ) : null}
+
+            <View style={styles.badgesRow}>
+              <View style={styles.roleBadge}>
+                <Ionicons name="ribbon-outline" size={13} color={t.colors.primary} />
+                <Text style={styles.roleBadgeText}>
+                  {profileCustomization?.role || 'Store Owner'}
+                </Text>
+              </View>
+
+              {user?.company_name ? (
+                <View style={styles.companyBadge}>
+                  <Ionicons name="business-outline" size={13} color={t.colors.primary} />
+                  <Text style={styles.companyText}>{user.company_name}</Text>
+                </View>
+              ) : null}
+            </View>
+
             <TouchableOpacity
               style={[styles.planBadge, unlocked ? styles.planBadgePro : styles.planBadgeFree]}
               onPress={() => navigation?.navigate?.('Subscription')}
@@ -207,7 +234,7 @@ const ProfileScreen = ({
             <Text style={styles.logoutText}>Logout</Text>
           </PressableScale>
 
-          <Text style={styles.versionText}>KITA-LOG v1.0.1</Text>
+          <Text style={styles.versionText}>KITA-LOG v1.0.2</Text>
         </FadeInView>
       </ScrollView>
 
@@ -241,13 +268,16 @@ const styles = StyleSheet.create({
   scrollContent: { paddingHorizontal: t.spacing.lg, paddingTop: t.spacing.xl },
   userCard: { backgroundColor: t.colors.surface, borderRadius: 24, padding: t.spacing.xxl, alignItems: 'center', borderWidth: 1, borderColor: t.colors.border, ...t.shadows.md, marginBottom: t.spacing.xl },
   avatarContainer: { position: 'relative', marginBottom: t.spacing.md },
-  avatar: { width: 80, height: 80, borderRadius: 40, backgroundColor: t.colors.primary, justifyContent: 'center', alignItems: 'center', ...t.shadows.md },
-  avatarText: { fontSize: 32, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.white },
-  avatarBadge: { position: 'absolute', bottom: 0, right: 0, width: 24, height: 24, borderRadius: 12, backgroundColor: t.colors.success, justifyContent: 'center', alignItems: 'center', borderWidth: 3, borderColor: t.colors.surface },
+  avatarShadow: { ...t.shadows.md },
+  avatarEditBadge: { position: 'absolute', bottom: 0, right: 0, width: 28, height: 28, borderRadius: 14, backgroundColor: t.colors.dark, justifyContent: 'center', alignItems: 'center', borderWidth: 2.5, borderColor: t.colors.surface },
   userName: { fontSize: 22, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.dark, marginBottom: 4 },
   userEmail: { fontSize: 14, fontFamily: t.typography.body, color: t.colors.medium, marginBottom: t.spacing.sm },
-  companyBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: t.colors.primaryLight, paddingHorizontal: t.spacing.md, paddingVertical: 4, borderRadius: t.radius.pill },
-  companyText: { fontSize: 13, fontFamily: t.typography.bodyMedium, color: t.colors.primary },
+  userBio: { fontSize: 13, fontFamily: t.typography.body, color: t.colors.medium, textAlign: 'center', lineHeight: 19, marginBottom: t.spacing.sm, paddingHorizontal: t.spacing.md },
+  badgesRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 2 },
+  roleBadge: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: t.colors.background, borderWidth: 1, borderColor: t.colors.border, paddingHorizontal: 12, paddingVertical: 4, borderRadius: t.radius.pill },
+  roleBadgeText: { fontSize: 12, fontFamily: t.typography.bodySemiBold, color: t.colors.dark },
+  companyBadge: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: t.colors.primaryLight, paddingHorizontal: 12, paddingVertical: 4, borderRadius: t.radius.pill },
+  companyText: { fontSize: 12, fontFamily: t.typography.bodyMedium, color: t.colors.primary },
   planBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10, paddingHorizontal: 14, paddingVertical: 6, borderRadius: t.radius.pill },
   planBadgeFree: { backgroundColor: t.colors.primaryLight },
   planBadgePro: { backgroundColor: t.colors.secondaryLight },

@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import { getDocuments } from '../services/firestoreService';
 import { t } from '../styles/designSystem';
+import UserAvatar from './UserAvatar';
 
 const HeaderBar = ({
   onProfilePress,
@@ -16,7 +17,14 @@ const HeaderBar = ({
   onNotificationsPress,
 }) => {
   const insets = useSafeAreaInsets();
-  const { user, activeBusiness, activeBusinessId, settings, inventoryVersion } = useAuth();
+  const {
+    user,
+    activeBusiness,
+    activeBusinessId,
+    settings,
+    profileCustomization,
+    inventoryVersion,
+  } = useAuth();
   const [alertCount, setAlertCount] = useState(0);
   const [alertDropdown, setAlertDropdown] = useState(false);
   const [alerts, setAlerts] = useState([]);
@@ -78,9 +86,13 @@ const HeaderBar = ({
       <View style={[styles.container, { paddingTop: insets.top + 4 }]}>
         <View style={styles.leftIcons}>
           <TouchableOpacity onPress={onProfilePress} style={styles.avatarBtn} activeOpacity={0.6}>
-            <View style={[styles.avatar, { backgroundColor: avatarColor }]}>
-              <Ionicons name="person" size={18} color={t.colors.white} />
-            </View>
+            <UserAvatar
+              photoUri={profileCustomization?.photo_uri}
+              color={avatarColor}
+              username={user?.username}
+              email={user?.email}
+              size={36}
+            />
           </TouchableOpacity>
           {onSearchPress ? (
             <TouchableOpacity onPress={onSearchPress} style={styles.iconBtnLeft} activeOpacity={0.6}>

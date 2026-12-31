@@ -50,14 +50,9 @@ const UpgradeModal = ({ visible, onClose, onUpgraded, reason }) => {
 
   const selectedWallet = WALLETS.find((w) => w.key === provider) || WALLETS[0];
 
-  const handleUseDemoNumber = () => {
-    setMobile('09171234567');
-    setErrorText('');
-  };
-
   const handlePay = async () => {
     if (!isValidPhMobile(mobile)) {
-      setErrorText('Enter a valid 11-digit PH mobile number (e.g. 09171234567) or tap Demo Number.');
+      setErrorText('Enter a valid 11-digit PH mobile number (e.g. 09171234567).');
       return;
     }
     setErrorText('');
@@ -191,12 +186,7 @@ const UpgradeModal = ({ visible, onClose, onUpgraded, reason }) => {
                 })}
               </View>
 
-              <View style={styles.mobileHeaderRow}>
-                <Text style={styles.sectionLabel}>2. {provider} Mobile Number</Text>
-                <TouchableOpacity onPress={handleUseDemoNumber} style={styles.demoChip}>
-                  <Text style={styles.demoChipText}>Use Demo Number</Text>
-                </TouchableOpacity>
-              </View>
+              <Text style={styles.sectionLabel}>2. {provider} Mobile Number</Text>
 
               <TextInput
                 style={styles.mobileInput}
@@ -264,9 +254,6 @@ const styles = StyleSheet.create({
   walletDot: { width: 10, height: 10, borderRadius: 5 },
   walletName: { flex: 1, fontSize: 15, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.dark },
   walletSub: { fontSize: 11, fontFamily: t.typography.body, color: t.colors.medium, marginTop: 4 },
-  mobileHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
-  demoChip: { backgroundColor: t.colors.primaryLight, paddingHorizontal: 10, paddingVertical: 4, borderRadius: t.radius.pill },
-  demoChipText: { fontSize: 11, fontFamily: t.typography.bodySemiBold, color: t.colors.primary },
   mobileInput: { backgroundColor: t.colors.background, borderRadius: t.radius.input, borderWidth: 1.5, borderColor: t.colors.border, paddingHorizontal: 14, height: 46, fontSize: 15, fontFamily: t.typography.bodySemiBold, color: t.colors.dark },
   errorText: { color: t.colors.danger, fontSize: 12, fontFamily: t.typography.bodyMedium, marginTop: 8 },
   primaryBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: t.colors.primary, borderRadius: t.radius.button, paddingVertical: 14, marginTop: 16, width: '100%', ...t.shadows.sm },

@@ -25,6 +25,13 @@ import {
   createSubscriptionReceipt,
   buildReferralShareMessage,
 } from '../src/utils/subscriptionUtils.js';
+import {
+  AVATAR_COLORS,
+  OWNER_ROLES,
+  getUserInitials,
+  isValidAvatarColor,
+  sanitizeProfileCustomization,
+} from '../src/utils/profileUtils.js';
 
 function loadExportEscapers() {
   const src = fs.readFileSync(path.resolve('src/utils/exportUtils.js'), 'utf8');
@@ -237,4 +244,31 @@ test('subscriptionUtils: GCash/Maya PH mobile normalization, receipt generation 
   const shareText = buildReferralShareMessage({ storeName: 'Falcon Store' });
   assert.match(shareText, /Falcon Store/);
   assert.match(shareText, /https:\/\/kita-log\.web\.app/);
+});
+
+test('profileUtils: initials, avatar color validation & safe profile customization sanitization', () => {
+  assert.equal(AVATAR_COLORS.length, 8);
+  assert.equal(OWNER_ROLES.includes('Store Owner'), true);
+  assert.equal(getUserInitials('Aling Nena', 'nena@shop.ph'), 'AN');
+  assert.equal(getUserInitials('andrian', ''), 'AN');
+  assert.equal(getUserInitials('', 'test@kita-log.app'), 'T');
+  assert.equal(isValidAvatarColor('#2563EB'), true);
+  assert.equal(isValidAvatarColor('not-a-color'), false);
+
+  const sanitized = sanitizeProfileCustomization({
+    photo_uri: 'javascript:alert(1)',
+    role: 'Manager',
+    bio: '  Neighborhood sari-sari store  ',
+  });
+  assert.equal(sanitized.photo_uri, null);
+  assert.equal(sanitized.role, 'Manager');
+  assert.equal(sanitized.bio, 'Neighborhood sari-sari store');
+
+  const withDataUri = sanitizeProfileCustomization({
+    photo_uri: 'data:image/jpeg;base64,ABC123',
+    role: 'Online Seller',
+    bio: 'x'.repeat(200),
+  });
+  assert.equal(withDataUri.photo_uri, 'data:image/jpeg;base64,ABC123');
+  assert.equal(withDataUri.bio.length, 140);
 });

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, BackHandler } from 'react-native';
+import { View, StyleSheet, BackHandler, Platform } from 'react-native';
 import { createStackNavigator } from '@react-navigation/stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import HeaderBar from '../components/HeaderBar';
@@ -26,18 +26,38 @@ import { useAuth } from '../context/AuthContext';
 import { t } from '../styles/designSystem';
 
 const Stack = createStackNavigator();
+const VALID_TABS = ['Dashboard', 'Transactions', 'Stock', 'Insights'];
+const ACTIVE_TAB_STORAGE_KEY = '@kita_log_active_tab';
+
+function getInitialTab() {
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    try {
+      const saved = window.sessionStorage?.getItem(ACTIVE_TAB_STORAGE_KEY);
+      if (saved && VALID_TABS.includes(saved)) return saved;
+    } catch {}
+  }
+  return 'Dashboard';
+}
 
 const HomeTabsShell = ({ navigation }) => {
   const insets = useSafeAreaInsets();
   const { showAddBusinessModal, closeAddBusinessModal } = useAuth();
-  const [activeTab, setActiveTab] = useState('Dashboard');
+  const [activeTab, setActiveTab] = useState(getInitialTab);
   const [businessSwitcherVisible, setBusinessSwitcherVisible] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
 
   const bottomInset = Math.max(Number(insets?.bottom) || 0, t.spacing.sm);
   const reservedBottomSpace = BOTTOM_NAV_BAR_HEIGHT + bottomInset;
 
-  const handleTabPress = (tab) => setActiveTab(tab);
+  const handleTabPress = (tab) => {
+    const nextTab = VALID_TABS.includes(tab) ? tab : 'Dashboard';
+    setActiveTab(nextTab);
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try {
+        window.sessionStorage?.setItem(ACTIVE_TAB_STORAGE_KEY, nextTab);
+      } catch {}
+    }
+  };
   const handleTransactionAdded = () => setRefreshKey((prev) => prev + 1);
 
   useEffect(() => {

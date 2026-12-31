@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet, StatusBar,
-  KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator, Animated,
+  KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator, Animated, Image,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
@@ -17,7 +17,7 @@ const LoginScreen = ({ navigation }) => {
   const [resetMode, setResetMode] = useState(false);
   const [errors, setErrors] = useState({});
   const [successMessage, setSuccessMessage] = useState('');
-  const { login, loginDemo } = useAuth();
+  const { login } = useAuth();
 
   const logoScale = useRef(new Animated.Value(0)).current;
   const cardOpacity = useRef(new Animated.Value(0)).current;
@@ -77,19 +77,6 @@ const LoginScreen = ({ navigation }) => {
     }
   };
 
-  const handleDemoLogin = async () => {
-    setSuccessMessage('');
-    setErrors({});
-    setSubmitting(true);
-    try {
-      await loginDemo();
-    } catch (e) {
-      setErrors({ form: e?.message || 'Could not open demo account' });
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   const handleForgotPassword = async () => {
     setSuccessMessage('');
     if (!email.trim()) {
@@ -127,7 +114,7 @@ const LoginScreen = ({ navigation }) => {
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <Animated.View style={[styles.brandSection, { transform: [{ scale: logoScale }] }]}>
           <View style={styles.logoBadge}>
-            <Text style={styles.logoBadgeText}>K</Text>
+            <Image source={require('../../assets/icon.png')} style={styles.logoImage} resizeMode="cover" />
           </View>
           <View style={styles.logoRow}>
             <Text style={styles.logoBlue}>KITA</Text>
@@ -302,42 +289,34 @@ const LoginScreen = ({ navigation }) => {
                 </TouchableOpacity>
               </>
             ) : (
-              <>
-                <TouchableOpacity
-                  style={[styles.primaryBtn, submitting && styles.btnDisabled]}
-                  onPress={handleLogin}
-                  disabled={submitting}
-                  onPressIn={() => animateButton(true)}
-                  onPressOut={() => animateButton(false)}
-                  activeOpacity={0.9}
-                >
-                  {submitting ? (
-                    <ActivityIndicator color={t.colors.white} />
-                  ) : (
-                    <Text style={styles.primaryBtnText}>Sign In →</Text>
-                  )}
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.demoBtn, submitting && styles.btnDisabled]}
-                  onPress={handleDemoLogin}
-                  disabled={submitting}
-                  activeOpacity={0.85}
-                >
-                  <Ionicons name="sparkles-outline" size={18} color={t.colors.primary} />
-                  <Text style={styles.demoBtnText}>Try Demo Account</Text>
-                </TouchableOpacity>
-              </>
+              <TouchableOpacity
+                style={[styles.primaryBtn, submitting && styles.btnDisabled]}
+                onPress={handleLogin}
+                disabled={submitting}
+                onPressIn={() => animateButton(true)}
+                onPressOut={() => animateButton(false)}
+                activeOpacity={0.9}
+              >
+                {submitting ? (
+                  <ActivityIndicator color={t.colors.white} />
+                ) : (
+                  <Text style={styles.primaryBtnText}>Sign In →</Text>
+                )}
+              </TouchableOpacity>
             )}
           </Animated.View>
-        </Animated.View>
 
-        {!resetMode && (
-          <TouchableOpacity style={styles.footer} onPress={() => navigation.navigate('Register')}>
-            <Text style={styles.footerText}>
-              New here? <Text style={styles.footerLink}>Create Account</Text>
-            </Text>
-          </TouchableOpacity>
-        )}
+          {!resetMode && (
+            <TouchableOpacity
+              style={styles.cardFooter}
+              onPress={() => navigation.navigate('Register')}
+            >
+              <Text style={styles.footerText}>
+                New here? <Text style={styles.footerLink}>Create Account</Text>
+              </Text>
+            </TouchableOpacity>
+          )}
+        </Animated.View>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -345,39 +324,37 @@ const LoginScreen = ({ navigation }) => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: t.colors.background },
-  scroll: { flexGrow: 1, justifyContent: 'center', padding: t.spacing.xl },
-  brandSection: { alignItems: 'center', marginBottom: t.spacing.xxxl },
-  logoBadge: { width: 64, height: 64, borderRadius: 20, backgroundColor: t.colors.primary, justifyContent: 'center', alignItems: 'center', marginBottom: t.spacing.lg, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 8, elevation: 5 },
-  logoBadgeText: { fontSize: 32, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.white },
+  scroll: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: t.spacing.xl, paddingVertical: t.spacing.lg },
+  brandSection: { alignItems: 'center', marginBottom: t.spacing.lg },
+  logoBadge: { width: 58, height: 58, borderRadius: 16, backgroundColor: t.colors.primary, justifyContent: 'center', alignItems: 'center', marginBottom: t.spacing.sm, overflow: 'hidden', shadowColor: '#1A56DB', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.25, shadowRadius: 10, elevation: 6 },
+  logoImage: { width: '100%', height: '100%' },
   logoRow: { flexDirection: 'row', alignItems: 'baseline' },
-  logoBlue: { fontSize: 32, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.primary, letterSpacing: -0.5 },
-  logoOrange: { fontSize: 32, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.secondary, letterSpacing: -0.5 },
-  tagline: { fontSize: 14, fontFamily: t.typography.body, color: t.colors.medium, marginTop: t.spacing.sm },
-  card: { backgroundColor: t.colors.surface, borderRadius: 24, padding: t.spacing.xxl, width: '100%', maxWidth: 460, alignSelf: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.1, shadowRadius: 16, elevation: 8 },
-  welcome: { fontSize: 28, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.dark, marginBottom: 4 },
-  subtitle: { fontSize: 15, fontFamily: t.typography.body, color: t.colors.medium, marginBottom: t.spacing.xxl },
+  logoBlue: { fontSize: 28, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.primary, letterSpacing: -0.5 },
+  logoOrange: { fontSize: 28, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.secondary, letterSpacing: -0.5 },
+  tagline: { fontSize: 13, fontFamily: t.typography.body, color: t.colors.medium, marginTop: 4 },
+  card: { backgroundColor: t.colors.surface, borderRadius: 24, paddingHorizontal: t.spacing.xxl, paddingVertical: t.spacing.xl, width: '100%', maxWidth: 460, alignSelf: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.1, shadowRadius: 16, elevation: 8 },
+  welcome: { fontSize: 24, fontFamily: t.typography.heading, fontWeight: '800', color: t.colors.dark, marginBottom: 2 },
+  subtitle: { fontSize: 14, fontFamily: t.typography.body, color: t.colors.medium, marginBottom: t.spacing.lg },
   successBanner: { color: t.colors.success, backgroundColor: t.colors.successLight, padding: 10, borderRadius: 8, fontSize: 13, fontFamily: t.typography.bodyMedium, marginBottom: 12 },
   errorBanner: { color: t.colors.danger, backgroundColor: t.colors.dangerLight, padding: 10, borderRadius: 8, fontSize: 13, fontFamily: t.typography.bodyMedium, marginBottom: 12 },
-  inputGroup: { marginBottom: t.spacing.lg },
-  label: { fontSize: 12, fontFamily: t.typography.bodyBold, fontWeight: '700', color: t.colors.medium, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: t.spacing.sm },
-  inputWrapper: { flexDirection: 'row', alignItems: 'center', backgroundColor: t.colors.background, borderRadius: t.radius.input, borderWidth: 1.5, borderColor: t.colors.border, height: 52, position: 'relative' },
+  inputGroup: { marginBottom: t.spacing.md },
+  label: { fontSize: 12, fontFamily: t.typography.bodyBold, fontWeight: '700', color: t.colors.medium, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 },
+  inputWrapper: { flexDirection: 'row', alignItems: 'center', backgroundColor: t.colors.background, borderRadius: t.radius.input, borderWidth: 1.5, borderColor: t.colors.border, height: 48, position: 'relative' },
   inputIcon: { marginLeft: t.spacing.lg },
-  input: { flex: 1, paddingHorizontal: t.spacing.md, fontSize: 16, fontFamily: t.typography.body, color: t.colors.dark, height: '100%', paddingRight: 48 },
+  input: { flex: 1, paddingHorizontal: t.spacing.md, fontSize: 15, fontFamily: t.typography.body, color: t.colors.dark, height: '100%', paddingRight: 48 },
   eyeBtn: { position: 'absolute', right: 0, top: 0, bottom: 0, justifyContent: 'center', alignItems: 'center', width: 48 },
   errorText: { color: t.colors.danger, fontSize: 12, marginTop: 4, fontFamily: t.typography.body },
-  optionsRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: t.spacing.sm, marginBottom: t.spacing.xxl },
+  optionsRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: t.spacing.sm, marginBottom: t.spacing.lg },
   checkRow: { flexDirection: 'row', alignItems: 'center', gap: t.spacing.sm },
   checkText: { fontSize: 13, fontFamily: t.typography.body, color: t.colors.medium },
   forgotText: { fontSize: 13, fontFamily: t.typography.bodySemiBold, fontWeight: '600', color: t.colors.primary },
-  buttonWrapper: { marginBottom: t.spacing.lg },
-  primaryBtn: { backgroundColor: t.colors.primary, borderRadius: t.radius.button, height: 52, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 4, elevation: 3 },
+  buttonWrapper: { marginBottom: 0 },
+  primaryBtn: { backgroundColor: t.colors.primary, borderRadius: t.radius.button, height: 48, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 4, elevation: 3 },
   btnDisabled: { opacity: 0.7 },
   primaryBtnText: { color: t.colors.white, fontSize: 16, fontFamily: t.typography.bodySemiBold, fontWeight: '600' },
-  demoBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: t.spacing.md, backgroundColor: t.colors.primaryLight, borderRadius: t.radius.button, borderWidth: 1.5, borderColor: t.colors.primary, height: 48 },
-  demoBtnText: { color: t.colors.primary, fontSize: 15, fontFamily: t.typography.bodySemiBold, fontWeight: '600' },
   secondaryBtn: { alignItems: 'center', paddingVertical: t.spacing.md },
   secondaryBtnText: { fontSize: 14, fontFamily: t.typography.bodySemiBold, fontWeight: '600', color: t.colors.primary },
-  footer: { alignItems: 'center', marginTop: t.spacing.xxl },
+  cardFooter: { alignItems: 'center', marginTop: t.spacing.lg, paddingTop: t.spacing.md, borderTopWidth: 1, borderTopColor: t.colors.border },
   footerText: { fontSize: 14, fontFamily: t.typography.body, color: t.colors.medium },
   footerLink: { color: t.colors.primary, fontFamily: t.typography.bodySemiBold, fontWeight: '600' },
 });

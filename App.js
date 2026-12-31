@@ -1,7 +1,7 @@
 import 'react-native-gesture-handler';
-import React from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { NavigationContainer } from '@react-navigation/native';
-import { ActivityIndicator, View, Text, StyleSheet } from 'react-native';
+import { ActivityIndicator, View, Text, StyleSheet, Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
@@ -24,6 +24,40 @@ import AuthNavigator from './src/navigation/AuthNavigator';
 import MainNavigator from './src/navigation/MainNavigator';
 import OfflineBanner from './src/components/OfflineBanner';
 
+const AUTH_LINKING = {
+  prefixes: ['https://kita-log.web.app', 'https://kita-log.firebaseapp.com'],
+  config: {
+    initialRouteName: 'Login',
+    screens: {
+      Login: 'login',
+      Register: 'register',
+    },
+  },
+};
+
+const MAIN_LINKING = {
+  prefixes: ['https://kita-log.web.app', 'https://kita-log.firebaseapp.com'],
+  config: {
+    initialRouteName: 'HomeTabs',
+    screens: {
+      HomeTabs: '',
+      Profile: 'profile',
+      PersonalInfo: 'profile/customize',
+      Security: 'profile/security',
+      Preferences: 'profile/preferences',
+      Subscription: 'profile/plan',
+      Reports: 'reports',
+      Backup: 'backup',
+      Recurring: 'recurring',
+      Utang: 'utang',
+      Notifications: 'notifications',
+      Chatbot: 'ai',
+      Search: 'search',
+      AddBusiness: 'add-business',
+    },
+  },
+};
+
 const Root = () => {
   const { user, loading } = useAuth();
   const [fontsLoaded, fontError] = useFonts({
@@ -36,6 +70,18 @@ const Root = () => {
     'Inter-Bold': Inter_700Bold,
   });
 
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined' || loading) return;
+    const path = window.location.pathname || '/';
+    if (user && (path === '/login' || path === '/register')) {
+      window.history.replaceState(null, '', '/');
+    } else if (!user && path !== '/' && path !== '/login' && path !== '/register') {
+      window.history.replaceState(null, '', '/login');
+    }
+  }, [user, loading]);
+
+  const linking = useMemo(() => (user ? MAIN_LINKING : AUTH_LINKING), [user]);
+
   if (loading || (!fontsLoaded && !fontError)) {
     return (
       <View style={styles.loading}>
@@ -45,7 +91,7 @@ const Root = () => {
   }
 
   return (
-    <NavigationContainer>
+    <NavigationContainer key={user ? 'main-nav' : 'auth-nav'} linking={linking}>
       <View style={styles.navRoot}>
         <OfflineBanner />
         <View style={styles.navBody}>
